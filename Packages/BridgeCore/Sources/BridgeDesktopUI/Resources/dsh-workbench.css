@@ -163,6 +163,11 @@
 .message-composer-tools .button.dsh-composer-team .icon { width: 16px; height: 16px; }
 .message-composer-tools .button.dsh-composer-team[aria-pressed="true"]:not(.primary):not(.danger) { color: var(--accent); background: var(--accent-soft); }
 .message-composer-tools .button.dsh-composer-team[aria-pressed="true"]:not(.primary):not(.danger):disabled { opacity: .6; }
+.dsh-composer-role-slot:empty { display: none; }
+.dsh-composer-orchestrator-roles { display: flex; gap: 4px; }
+.dsh-composer-orchestrator-roles[hidden] { display: none; }
+.dsh-composer-orchestrator-roles select { max-width: 145px; }
+.dsh-composer-orchestrator-roles [data-active="true"] select { color: var(--accent); }
 .dsh-composer-queue .dsh-queued-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
 .dsh-queued-item + .dsh-queued-item { border-top: 1px solid var(--separator); }
 .dsh-queued-text { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }

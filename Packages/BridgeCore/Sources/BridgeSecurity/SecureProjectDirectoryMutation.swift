@@ -56,7 +56,7 @@ public struct SecureProjectDirectoryMutation: Sendable {
       )
       guard rootFD >= 0 else { throw PathSecurityError.writeFailed(errno) }
       defer { close(rootFD) }
-      try validateRootDescriptor(rootFD, root: resolver.root)
+      try SecureProjectDescriptorChecks.validateRoot(rootFD, root: resolver.root)
 
       switch action {
       case .deleteFile(let expectedSHA256):
@@ -101,12 +101,13 @@ public struct SecureProjectDirectoryMutation: Sendable {
       }
       guard target >= 0 else { throw PathSecurityError.writeFailed(errno) }
       defer { close(target) }
-      let metadata = try validateRegularDescriptor(target, root: root)
+      let metadata = try SecureProjectDescriptorChecks.validateRegularFile(target, root: root)
       guard metadata.st_nlink <= 1 else { throw PathSecurityError.unsupportedHardLink }
       guard metadata.st_size <= maximumBytes else {
         throw PathSecurityError.fileTooLarge(maximumBytes: maximumBytes)
       }
-      let data = try readFull(descriptor: target, maximumBytes: maximumBytes)
+      let data = try SecureProjectDescriptorChecks.readFull(
+        descriptor: target, maximumBytes: maximumBytes)
       let revision = SecureFileRevision.digest(of: data)
       if let expectedSHA256, expectedSHA256 != revision.sha256 {
         throw PathSecurityError.revisionConflict
@@ -143,12 +144,13 @@ public struct SecureProjectDirectoryMutation: Sendable {
       }
       guard target >= 0 else { throw PathSecurityError.writeFailed(errno) }
       defer { close(target) }
-      let metadata = try validateRegularDescriptor(target, root: root)
+      let metadata = try SecureProjectDescriptorChecks.validateRegularFile(target, root: root)
       guard metadata.st_nlink <= 1 else { throw PathSecurityError.unsupportedHardLink }
       guard metadata.st_size <= maximumBytes else {
         throw PathSecurityError.fileTooLarge(maximumBytes: maximumBytes)
       }
-      let data = try readFull(descriptor: target, maximumBytes: maximumBytes)
+      let data = try SecureProjectDescriptorChecks.readFull(
+        descriptor: target, maximumBytes: maximumBytes)
       let revision = SecureFileRevision.digest(of: data)
       if let sourceExpectedSHA256, sourceExpectedSHA256 != revision.sha256 {
         throw PathSecurityError.revisionConflict
@@ -198,7 +200,7 @@ public struct SecureProjectDirectoryMutation: Sendable {
       }
       guard created >= 0 else { throw PathSecurityError.writeFailed(errno) }
       defer { close(created) }
-      guard validateDirectoryDescriptor(created, root: root) else {
+      guard SecureProjectDescriptorChecks.isDirectoryOnRootDevice(created, root: root) else {
         throw PathSecurityError.pathEscapeBlocked
       }
       guard fsync(parentFD) == 0 else {
@@ -218,7 +220,7 @@ public struct SecureProjectDirectoryMutation: Sendable {
         openat(parentFD, $0, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
       }
       guard directory >= 0 else { throw PathSecurityError.writeFailed(errno) }
-      guard validateDirectoryDescriptor(directory, root: root) else {
+      guard SecureProjectDescriptorChecks.isDirectoryOnRootDevice(directory, root: root) else {
         close(directory)
         throw PathSecurityError.pathEscapeBlocked
       }
@@ -259,7 +261,7 @@ public struct SecureProjectDirectoryMutation: Sendable {
           }
           throw PathSecurityError.writeFailed(openError)
         }
-        guard validateDirectoryDescriptor(next, root: root) else {
+        guard SecureProjectDescriptorChecks.isDirectoryOnRootDevice(next, root: root) else {
           close(next)
           throw PathSecurityError.pathEscapeBlocked
         }
@@ -300,67 +302,6 @@ public struct SecureProjectDirectoryMutation: Sendable {
         && a.modificationTime.tv_nsec == b.modificationTime.tv_nsec
     }
 
-    private func validateRootDescriptor(_ descriptor: Int32, root: RegisteredRoot) throws {
-      var metadata = stat()
-      guard fstat(descriptor, &metadata) == 0 else { throw PathSecurityError.writeFailed(errno) }
-      guard (metadata.st_mode & S_IFMT) == S_IFDIR else {
-        throw PathSecurityError.rootUnavailable
-      }
-      let identity = FileSystemIdentity(
-        device: UInt64(metadata.st_dev),
-        inode: UInt64(metadata.st_ino)
-      )
-      guard identity == root.identity else {
-        throw PathSecurityError.rootIdentityChanged
-      }
-    }
-
-    private func validateDirectoryDescriptor(_ descriptor: Int32, root: RegisteredRoot) -> Bool {
-      var metadata = stat()
-      guard fstat(descriptor, &metadata) == 0, (metadata.st_mode & S_IFMT) == S_IFDIR else {
-        return false
-      }
-      let identity = FileSystemIdentity(
-        device: UInt64(metadata.st_dev),
-        inode: UInt64(metadata.st_ino)
-      )
-      return identity.device == root.identity.device
-    }
-
-    private func validateRegularDescriptor(_ descriptor: Int32, root: RegisteredRoot) throws -> stat
-    {
-      var metadata = stat()
-      guard fstat(descriptor, &metadata) == 0 else { throw PathSecurityError.writeFailed(errno) }
-      guard (metadata.st_mode & S_IFMT) == S_IFREG else {
-        throw PathSecurityError.unsupportedFileType
-      }
-      let identity = FileSystemIdentity(
-        device: UInt64(metadata.st_dev),
-        inode: UInt64(metadata.st_ino)
-      )
-      guard identity.device == root.identity.device else {
-        throw PathSecurityError.pathEscapeBlocked
-      }
-      return metadata
-    }
-
-    private func readFull(descriptor: Int32, maximumBytes: Int) throws -> Data {
-      var result = Data()
-      var buffer = [UInt8](repeating: 0, count: min(16 * 1_024, maximumBytes + 1))
-      while result.count <= maximumBytes {
-        let requested = min(buffer.count, maximumBytes + 1 - result.count)
-        let count = buffer.withUnsafeMutableBytes { bytes in
-          POSIXSystem.read(descriptor, bytes.baseAddress, requested)
-        }
-        if count == 0 { return result }
-        guard count > 0 else {
-          if errno == EINTR { continue }
-          throw PathSecurityError.readFailed(errno)
-        }
-        result.append(contentsOf: buffer.prefix(count))
-      }
-      throw PathSecurityError.fileTooLarge(maximumBytes: maximumBytes)
-    }
   #endif
 
   #if os(Windows)

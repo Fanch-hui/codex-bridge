@@ -259,7 +259,7 @@ enum BridgeDesktopUIStateBuilder {
         requiresReconnect: availability == .requiresReconnect)
     }
     result += BridgeDesktopOverviewPresentation.setupNotices(
-      operations: model.agentSetupOperations.map(agentSetupState))
+      operations: model.agentSetupOperations.map(BridgeDesktopConnectionPresentation.agentSetup))
     return result
   }
 

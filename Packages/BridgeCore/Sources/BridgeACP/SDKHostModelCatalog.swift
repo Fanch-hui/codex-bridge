@@ -1,9 +1,8 @@
-import BridgeACP
 import BridgeAgentCore
-import Foundation
 
-public enum QoderModelCatalog {
-  public static func parse(_ value: QoderJSONValue) throws -> [AgentModelDescriptor] {
+/// Model list reported by a Bridge Node SDK host (Claude, Qoder).
+package enum SDKHostModelCatalog {
+  package static func parse(_ value: ACPJSONValue) throws -> [AgentModelDescriptor] {
     guard let models = value.arrayValue, models.count <= 4096 else { throw ACPError.invalidMessage }
     let result = try models.map { item -> AgentModelDescriptor in
       guard let id = item["id"]?.stringValue, let name = item["name"]?.stringValue,

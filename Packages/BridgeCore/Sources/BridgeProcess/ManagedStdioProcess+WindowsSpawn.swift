@@ -50,9 +50,12 @@
       argv: [String],
       environment: [String: String]
     ) throws -> WindowsLaunch {
-      guard let executable = argv.first else {
+      guard let first = argv.first else {
         throw ManagedProcessError.invalidArgument
       }
+      // URL.path yields forward slashes, which cmd.exe reads as switches in its own path.
+      let executable = first.replacingOccurrences(of: "/", with: "\\")
+      let argv = [executable] + argv.dropFirst()
       let lower = executable.lowercased()
       if lower.hasSuffix(".cmd") || lower.hasSuffix(".bat") {
         let comSpec =

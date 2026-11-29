@@ -155,6 +155,15 @@
     var queue = global.CodexBridgeDesktopEmbeddedDSHQueue.create(); view.queueSlot.appendChild(queue.root);
     var team = Team ? Team.create({ transport: T, onError: showError }) : null;
     if (team) view.teamSlot.appendChild(team.toggle);
+    var orchestrator = global.CodexBridgeDesktopEmbeddedDSHOrchestrator && global.CodexBridgeDesktopEmbeddedDSHOrchestrator.create({
+      transport: T, onError: showError, ensureSession: function () { return ensureCommandSession(true); }, onChange: render,
+      onRestored: function (selection) {
+        chosenModel = selection && selection.provider && selection.model ? JSON.stringify([selection.provider, selection.model]) : "";
+        chosenEffort = selection && selection.reasoningEffort || ""; chosenExplicit = !!chosenModel;
+        updateModels(); saveDraft();
+      }
+    });
+    if (orchestrator) { view.teamSlot.appendChild(orchestrator.toggle); view.roleSlot.appendChild(orchestrator.roles); }
     var mentions = global.CodexBridgeDesktopEmbeddedDSHMentions && global.CodexBridgeDesktopEmbeddedDSHMentions.create(
       view.input, root, function () { return { sessionID: sessionID, projectID: projectID, connected: connected }; },
       function () { saveDraft(); S.autoGrowTextArea(view.input); validate(); }, agentDirectory);
@@ -394,8 +403,8 @@
     function validate() {
       var blocked = !!pending, invalid = view.input.value.indexOf("\u0000") >= 0 || new TextEncoder().encode(view.input.value).length > 32768;
       var model = modelChoices.find(function (choice) { return choice.id === view.model.value; });
-      var modelPending = !!(model && model.pending);
-      var loadingAuth = !!(model && model.provider === "chatgpt-siwc" && !loadComplete.auth);
+      var modelPending = !!(!(orchestrator && orchestrator.active()) && model && model.pending);
+      var loadingAuth = !!(!(orchestrator && orchestrator.active()) && model && model.provider === "chatgpt-siwc" && !loadComplete.auth);
       var offerChat = modelPending && (!auth.authenticated || !auth.planEnabled || model.provider === "chatgpt-siwc");
       var isSlashCommand = !running && !attachmentPaths.length && !attachmentRefs.length
         && actions.isCommand && actions.isCommand(view.input.value);
@@ -405,7 +414,7 @@
         || !!sessionID && !directory.ready() || !sessionID && !projectID
         || permissionState.loading || permissionState.writing || !!permissionState.error || !!attachmentError
         || !!(attachmentDraft && attachmentDraft.attachmentBusy)
-        || !isSlashCommand && !dispatch.active && (!view.model.value || !!(model && model.pending))
+        || !isSlashCommand && !dispatch.active && !(orchestrator && orchestrator.active()) && (!view.model.value || !!(model && model.pending))
         || (!view.input.value.trim() && !attachmentPaths.length && !attachmentRefs.length) || invalid || dispatch.blocked;
       view.input.readOnly = !!dispatcher && dispatcher.busy(); view.model.disabled = blocked || running; view.effort.disabled = blocked || running;
       view.project.disabled = blocked || running;
@@ -435,8 +444,8 @@
       else if (!hint && dispatch.active) hint = invalid ? invalidHint : dispatch.hint || "";
       else if (!hint && !modelsLoaded) hint = "正在载入模型…";
       else if (!hint && loadingAuth) hint = "正在读取账号状态…";
-      else if (!hint && !view.model.value) hint = "请连接模型。";
-      else if (!hint && model && model.pending) hint = "所选模型暂不可用，请重新连接或选择其他模型。";
+      else if (!hint && !(orchestrator && orchestrator.active()) && !view.model.value) hint = "请连接模型。";
+      else if (!hint && !(orchestrator && orchestrator.active()) && model && model.pending) hint = "所选模型暂不可用，请重新连接或选择其他模型。";
       else if (!hint && invalid) hint = invalidHint;
       view.setHint(hint); view.feedback.hidden = view.root.hidden;
       stop.hidden = !sessionID || !running;
@@ -488,6 +497,13 @@
       if (team) team.update({ sessionID: sessionID, root: !!sessionID && directory.ready() && (directory.get(sessionID) || {}).origin !== "subagent",
         ready: connected && history.ready() && !creatingSession(), running: running,
         projections: transcript.projections, records: transcript.records });
+      if (orchestrator) {
+        orchestrator.update({ sessionID: sessionID, draft: !sessionID, root: !!sessionID && directory.ready() && (directory.get(sessionID) || {}).origin !== "subagent",
+          ready: connected && history.ready() && !creatingSession(), running: running, projections: transcript.projections,
+          records: transcript.records, modelChoices: modelChoices, chosenModel: chosenModel });
+        view.modelWrapper.hidden = orchestrator.active();
+        view.effortWrapper.hidden = orchestrator.active() || !M.efforts(modelChoices.find(function (item) { return item.id === chosenModel; }), chosenEffort).choices.length;
+      }
       // A draft's session doesn't exist in the service until session.create returns; reading its commands earlier is refused.
       actions.update({ sessionID: creatingSession() ? null : sessionID, projectID: projectID, connected: connected, running: running, pending: !!pending,
         title: directory.label(sessionID) });
@@ -719,6 +735,7 @@
           if (paneObserver && paneObserver.sessionChanged) paneObserver.sessionChanged(sessionID);
           selected[projectKey(projectID)] = id; history.setSession(id, true);
           interactions.setSession(id); permissions.open(id, null, connected); refreshPending();
+          if (orchestrator) loadHistory().catch(showError);
           message = ""; persist(); render();
         }
         persist(); listSessions().catch(showError); return id;
@@ -797,10 +814,12 @@
           if (job.selection) {
             var result = await T.call("session.selectModel", Object.assign({ sessionId: job.sessionId }, job.selection));
             var selection = result && result.selected || job.selection;
-            defaultRevision++;
-            catalogDefault = { model: JSON.stringify([selection.provider, selection.model]),
-              effort: selection.reasoningEffort || "", explicit: true };
-            followCatalogDefault(); render();
+            if (!result || !result.orchestrated) {
+              defaultRevision++;
+              catalogDefault = { model: JSON.stringify([selection.provider, selection.model]),
+                effort: selection.reasoningEffort || "", explicit: true };
+              followCatalogDefault(); render();
+            }
           }
           job.phase = "prompt"; persist();
         }
@@ -828,7 +847,7 @@
         }
         return;
       }
-      var selection = running ? null : modelSelection();
+      var selection = running || orchestrator && orchestrator.active() ? null : modelSelection();
       pending = { projectID: projectID, sessionId: sessionID || T.requestID(), requestId: T.requestID(),
         text: text, selection: selection, mode: running ? view.mode.value : "queue",
         wasRunning: running, attachmentPaths: attachmentPaths.slice(), attachmentRefs: attachmentRefs.slice(),

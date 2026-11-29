@@ -5,10 +5,7 @@ import BridgeServiceAppCore
 
 extension BridgeServiceAppModel {
   var taskHistoryProviderChoices: [BridgeDesktopChoice] {
-    [BridgeDesktopChoice(id: "codex", title: "Codex")]
-      + agentProviders.filter { $0.providerID != "codex" }.map {
-        BridgeDesktopChoice(id: $0.providerID, title: $0.displayName)
-      }
+    BridgeDesktopWorkbenchPresentation.taskHistoryProviderChoices(agentProviders)
   }
 
   func clearTaskHistorySearch() {

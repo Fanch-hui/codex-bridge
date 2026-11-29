@@ -219,7 +219,7 @@
     var nativeSessionDirectoryGeneration: UInt64 = 0
     var conversation: TaskConversationModel?
     var conversationPresentationCache = TaskConversationPresentationCache()
-    var windowsConversationPresentationCache = WindowsConversationPresentationCache()
+    var windowsConversationPresentationCache = BridgeDesktopConversationPresentationCache()
     var conversationWasTerminal = false
     /// Split-view panes of the web workbench, each with its own live conversation.
     lazy var paneConversations = WorkbenchPaneConversations { [weak self] in

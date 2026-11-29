@@ -31,6 +31,11 @@
     "patch": "agent_name_hint is Codex Bridge; restore conversation after ChatGPT quota resets; distinguish browser launch and credential storage failures",
     "backportCommit": "a7922c89e3672239da4304c0df31644fb92c114a"
   },
+  "orchestrator": {
+    "package": "dsh-plugin-orchestrator",
+    "version": "0.2.3",
+    "license": "licenses/ORCHESTRATOR-LICENSE"
+  },
   "node": "24.11.1",
   "pnpm": "11.28.5"
 }

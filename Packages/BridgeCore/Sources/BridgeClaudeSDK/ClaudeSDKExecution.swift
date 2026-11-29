@@ -20,7 +20,7 @@ actor ClaudeSDKExecution {
   private let request: AgentExecutionRequest
   private let binding: AgentBinding
   private let sessionLease: String
-  private let writeAdmission: ClaudeWriteAdmission?
+  private let writeAdmission: SDKHostWriteAdmission?
   private let normalizer = ClaudeEventNormalizer()
   private var collector: Task<Void, Never>?
   private var terminal = false
@@ -41,7 +41,13 @@ actor ClaudeSDKExecution {
     self.request = request
     self.binding = binding
     self.sessionLease = sessionLease
-    writeAdmission = request.toolWriteGate.map { ClaudeWriteAdmission(gate: $0, client: client) }
+    writeAdmission = request.toolWriteGate.map { gate in
+      // A failed reply has already shut the client down, which ends the execution through its
+      // event stream, and a reply to a request the host withdrew is ignored by the host.
+      SDKHostWriteAdmission(gate: gate) { wireID, result in
+        try? await client.resolveWorkspaceWrite(wireID, result: result)
+      }
+    }
     let stream = AsyncThrowingStream.makeStream(
       of: AgentEventEnvelope.self, throwing: (any Error).self,
       bufferingPolicy: .bufferingOldest(128))

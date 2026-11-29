@@ -18,7 +18,8 @@ extension BridgeDesktopUIStateBuilder {
       localMCPState: localState,
       canCopyLocalMCPURL: model.safeLocalMCPDescription != nil,
       canRotateLocalMCPEndpoint: model.connectionState == .connected,
-      tunnel: tunnelState(tunnel, connection: model.connectionState),
+      tunnel: BridgeDesktopConnectionPresentation.tunnel(
+        tunnel, serviceConnected: model.connectionState == .connected),
       codex: codexState(from: model),
       clients: clientRows(from: model),
       geminiCloud: geminiCloudState(from: model),
@@ -32,11 +33,22 @@ extension BridgeDesktopUIStateBuilder {
           candidates.first { $0.isActive == true }
           .flatMap { model.deepSeekDesktopStates[$0.installationID] }
           ?? candidates.compactMap { model.deepSeekDesktopStates[$0.installationID] }.first
-        return providerRow(provider, desktop: desktop)
+        let detail = [
+          provider.workspaceEnforcement,
+          provider.approvalEnforcement,
+          provider.networkEnforcement,
+        ].filter { !$0.isEmpty }.joined(separator: " · ")
+        return BridgeDesktopConnectionPresentation.provider(
+          provider, detail: detail.isEmpty ? nil : detail, desktop: desktop)
       },
-      installations: model.agentInstallations.map {
-        installationRow(
-          $0, canManage: model.connectionState == .connected && !model.isManagingAgents)
+      installations: model.agentInstallations.map { installation in
+        let canManage = model.connectionState == .connected && !model.isManagingAgents
+        return BridgeDesktopConnectionPresentation.installation(
+          installation,
+          canToggle: canManage
+            && (installation.isEnabled || installation.availability == "available"),
+          canReprobe: canManage,
+          canRemove: canManage)
       },
       canRegisterAgent: model.connectionState == .connected
         && !model.isManagingAgents
@@ -44,7 +56,8 @@ extension BridgeDesktopUIStateBuilder {
       canScanAgents: model.connectionState == .connected,
       isManagingAgents: model.isManagingAgents || model.deepSeekDesktopBusy,
       agentOperationRevision: model.agentOperationRevision,
-      setupOperations: model.agentSetupOperations.map(agentSetupState),
+      setupOperations: model.agentSetupOperations.map(
+        BridgeDesktopConnectionPresentation.agentSetup),
       statusMessage: ServiceStatusPresentation.connectionMessage(
         status: model.serviceStatus?.status,
         currentMessage: model.errorMessage
@@ -119,31 +132,6 @@ extension BridgeDesktopUIStateBuilder {
     }.count
   }
 
-  private static func tunnelState(
-    _ tunnel: IPCTunnelStatus,
-    connection: BridgeServiceConnectionState
-  ) -> BridgeDesktopTunnelState {
-    let connected = connection == .connected
-    return BridgeDesktopTunnelState(
-      configured: tunnel.configured,
-      enabled: tunnel.enabled,
-      helperAvailable: tunnel.helperAvailable,
-      tunnelID: tunnel.tunnelID,
-      httpProxy: tunnel.httpProxy,
-      lifecycle: tunnel.lifecycle,
-      acceptsRemoteSubmissions: tunnel.acceptsRemoteSubmissions,
-      actionRequired: tunnel.actionRequired,
-      lastSuccessfulPollAt: tunnel.lastSuccessfulPollAt,
-      localHealthReady: tunnel.localHealthReady,
-      isReconnecting: tunnel.isReconnecting,
-      canConfigure: connected && tunnel.helperAvailable,
-      canSetHTTPProxy: connected,
-      canConnect: connected && tunnel.configured && tunnel.helperAvailable && !tunnel.enabled,
-      canDisconnect: connected && tunnel.enabled,
-      canClear: connected && tunnel.configured
-    )
-  }
-
   private static func deepSeekHarnessMCPRows(
     from model: BridgeServiceAppModel
   ) -> [BridgeDesktopDeepSeekHarnessMCPRow] {
@@ -167,65 +155,5 @@ extension BridgeDesktopUIStateBuilder {
         canDelete: true
       )
     }
-  }
-
-  private static func providerRow(
-    _ provider: IPCAgentProviderSummary,
-    desktop: BridgeDesktopDeepSeekHarnessDesktopState? = nil
-  ) -> BridgeDesktopAgentProviderRow {
-    let detail = [
-      provider.workspaceEnforcement,
-      provider.approvalEnforcement,
-      provider.networkEnforcement,
-    ].filter { !$0.isEmpty }.joined(separator: " · ")
-    return BridgeDesktopAgentProviderRow(
-      providerID: provider.providerID,
-      displayName: provider.displayName,
-      adapterRevision: provider.adapterRevision,
-      discoveryState: provider.discoveryState,
-      discoveryMessage: provider.discoveryMessage,
-      discoveredExecutablePath: provider.discoveredExecutablePath,
-      discoveredConfigurationPath: provider.discoveredConfigurationPath,
-      configuredBaseURL: provider.configuredBaseURL,
-      configuredInferenceProtocol: provider.configuredInferenceProtocol,
-      configuredCatalogBaseURL: provider.configuredCatalogBaseURL,
-      requiresConfiguration: provider.requiresConfiguration,
-      requiresHeadlessAlwaysProceed: provider.requiresHeadlessAlwaysProceed,
-      supportsModelSelection: provider.supportsModelSelection,
-      supportsEffortSelection: provider.supportsEffortSelection,
-      supportsSteer: provider.supportsSteer,
-      supportsWorkspaceWrite: provider.supportsWorkspaceWrite,
-      detail: detail.isEmpty ? nil : detail,
-      desktop: provider.providerID == "deepseek-harness-desktop" ? desktop : nil
-    )
-  }
-
-  private static func installationRow(
-    _ installation: IPCAgentInstallationSummary,
-    canManage: Bool
-  ) -> BridgeDesktopAgentInstallationRow {
-    BridgeDesktopAgentInstallationRow(
-      installationID: installation.installationID,
-      providerID: installation.providerID,
-      displayName: installation.displayName,
-      distribution: installation.distribution,
-      executablePath: installation.executablePath,
-      version: installation.version,
-      protocolRevision: installation.protocolRevision,
-      adapterRevision: installation.adapterRevision,
-      trustProfile: installation.trustProfile,
-      securityProfileID: installation.securityProfileID,
-      enabled: installation.isEnabled,
-      isActive: installation.isActive,
-      availability: installation.availability,
-      effectiveCapabilities: installation.effectiveCapabilities,
-      nativeSessionOperations: installation.nativeSessionOperations,
-      lastProbeError: installation.lastProbeError,
-      lastProbedAt: installation.lastProbedAt,
-      updatedAt: installation.updatedAt,
-      canToggle: canManage && (installation.isEnabled || installation.availability == "available"),
-      canReprobe: canManage,
-      canRemove: canManage
-    )
   }
 }

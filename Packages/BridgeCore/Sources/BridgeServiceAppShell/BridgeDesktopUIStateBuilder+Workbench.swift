@@ -149,34 +149,13 @@ extension BridgeDesktopUIStateBuilder {
     let task = session.latestTask
     let providerCanSteer = TaskInspectorPresentation.supportsConversationInsertion(
       task, providers: model.agentProviders, installations: model.agentInstallations)
-    return BridgeDesktopTaskRow(
-      taskID: task.taskID,
-      sessionID: session.sessionID,
-      title: WorkbenchTaskTextPresentation.sessionMenuTitle(
-        title: session.title,
-        turnCount: session.turnCount
-      ),
-      projectID: task.projectID,
+    return BridgeDesktopTaskPresentation.sessionRow(
+      session,
       projectName: model.projectName(for: task.projectID),
-      source: task.sourceDisplayName,
-      sourceKinds: session.sourceKinds,
-      provider: task.providerDisplayName,
-      providerID: task.providerIdentifier,
-      status: displayStatus(task, model: model),
-      updatedAt: task.updatedAt,
-      turnCount: session.turnCount,
-      selected: session.tasks.contains(where: { $0.taskID == model.selectedTaskID }),
-      isRunning: task.isRunning,
-      isActive: task.isActive,
-      canInterrupt: TaskInspectorPresentation.canInterrupt(task),
-      canStop: task.isActive,
-      canSteer: TaskInspectorPresentation.canSteer(
-        task,
-        providerSupportsSteer: providerCanSteer
-      ),
+      selectedTaskID: model.selectedTaskID,
+      canSteer: TaskInspectorPresentation.canSteer(task, providerSupportsSteer: providerCanSteer),
       canResume: canResume(task, model: model),
-      canRestart: task.canRestart,
-      canDelete: session.tasks.allSatisfy { $0.isTerminal }
+      pendingUserInput: hasPendingUserInput(task, model: model)
     )
   }
 
@@ -252,11 +231,9 @@ extension BridgeDesktopUIStateBuilder {
     _ task: MCPServiceTaskSnapshot,
     model: BridgeServiceAppModel
   ) -> String {
-    hasPendingUserInput(task, model: model)
-      ? "等待回答"
-      : WorkbenchTaskTextPresentation.sessionStatusLabel(
-        task.status, canContinue: canResume(task, model: model)
-      )
+    BridgeDesktopTaskPresentation.statusLabel(
+      task, canContinue: canResume(task, model: model),
+      pendingUserInput: hasPendingUserInput(task, model: model))
   }
 
   private static func desktopQuestion(

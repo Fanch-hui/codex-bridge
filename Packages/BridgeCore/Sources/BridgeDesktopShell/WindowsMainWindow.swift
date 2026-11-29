@@ -33,7 +33,7 @@
     nonisolated(unsafe) private static var isMinimized = false
     nonisolated(unsafe) private static var desktopSuspending = false
     nonisolated(unsafe) private static var desktopResumeRequested = false
-    private static let desktopSuspendedMessage = UINT(WM_APP + 42)
+    private static let desktopSuspendedMessage = UINT(WM_APP + 43)
 
     static func create() -> HWND? {
       hasRevealedWindow = false

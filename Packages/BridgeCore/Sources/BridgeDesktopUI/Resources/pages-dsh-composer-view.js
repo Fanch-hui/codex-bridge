@@ -44,7 +44,8 @@
     var teamSlot = S.node("div", "dsh-composer-team-slot");
     leading.appendChild(permission.wrapper); leading.appendChild(project.wrapper); leading.appendChild(teamSlot);
     var queueSlot = S.node("div", "dsh-composer-queue-slot");
-    trailing.appendChild(queueSlot); trailing.appendChild(mode.wrapper); trailing.appendChild(model.wrapper); trailing.appendChild(effort.wrapper);
+    var roleSlot = S.node("div", "dsh-composer-role-slot");
+    trailing.appendChild(queueSlot); trailing.appendChild(mode.wrapper); trailing.appendChild(roleSlot); trailing.appendChild(model.wrapper); trailing.appendChild(effort.wrapper);
     toolbar.appendChild(leading); toolbar.appendChild(trailing); toolbar.appendChild(send); surface.appendChild(toolbar);
     var recovery = S.node("div", "message-composer-recovery");
     var recover = S.button("恢复提交", null, {}, null, "small");
@@ -94,7 +95,7 @@
     return { root: root, input: input.control, send: send,
       permission: permission.control, permissionWrapper: permission.wrapper,
       project: project.control, projectWrapper: project.wrapper, teamSlot: teamSlot,
-      model: model.control, effort: effort.control, effortWrapper: effort.wrapper,
+      model: model.control, modelWrapper: model.wrapper, effort: effort.control, effortWrapper: effort.wrapper, roleSlot: roleSlot,
       mode: mode.control, modeWrapper: mode.wrapper, queueSlot: queueSlot,
       attachmentSlot: attachments, attachmentList: attachmentList, feedback: feedback, recover: recover, edit: edit, recovery: recovery, hint: hint,
       setHint: setHint };

@@ -204,25 +204,10 @@
           BridgeDesktopChoice(id: $0.installationID, title: $0.displayName)
         },
         toolPermission: snapshot?.toolPermission,
-        availableModes: snapshot?.availableModes.map {
-          BridgeDesktopNativePermissionMode(
-            modeID: $0.modeID,
-            displayName: $0.displayName,
-            requiresConfirmation: $0.requiresConfirmation
-          )
-        } ?? [],
+        availableModes: snapshot?.availableModes.map(
+          BridgeDesktopConnectionPresentation.nativePermissionMode) ?? [],
         availableActions: snapshot?.availableActions ?? [],
-        rules: snapshot?.rules.map {
-          BridgeDesktopNativePermissionRule(
-            ruleID: $0.ruleID,
-            effect: $0.effect,
-            action: $0.action,
-            target: $0.target,
-            isEditable: $0.isEditable,
-            isRedacted: $0.isRedacted,
-            requiresConfirmation: $0.requiresConfirmation
-          )
-        } ?? [],
+        rules: snapshot?.rules.map(BridgeDesktopConnectionPresentation.nativePermissionRule) ?? [],
         warnings: snapshot?.warnings ?? [],
         isLoading: nativePermissionLoading,
         isSaving: nativePermissionSaving,

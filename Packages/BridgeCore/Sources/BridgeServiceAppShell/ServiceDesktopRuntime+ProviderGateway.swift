@@ -4,32 +4,6 @@ import BridgeIPC
 import BridgeServiceAppCore
 import Foundation
 
-private struct ProviderGatewayConfiguration: Decodable {
-  let configuration: String
-}
-
-private struct ProviderGatewayMode: Decodable {
-  enum Mode: String, Decodable { case full, lite }
-  struct Gateway: Decodable { let enabled: Bool }
-  let mode: Mode
-  let transition: String?
-  let error: String?
-  let gateway: Gateway
-}
-
-private enum ProviderGatewayCopyError: LocalizedError {
-  case invalidAction
-  case clipboardUnavailable
-  case protectedConfiguration
-
-  var errorDescription: String? {
-    switch self {
-    case .invalidAction, .protectedConfiguration: return "请使用复制操作获取应用配置。"
-    case .clipboardUnavailable: return "剪贴板不可用。"
-    }
-  }
-}
-
 extension BridgeServiceAppModel {
   func applyServiceStatusMode(_ status: IPCServiceStatusResponse) {
     guard let raw = status.applicationMode, raw == "full" || raw == "lite" else { return }
@@ -44,27 +18,22 @@ extension BridgeServiceAppModel {
   func refreshProviderGatewayModeStatus(
     using client: any BridgeServiceClientProtocol
   ) async throws {
-    do {
-      let gateway = try await client.providerGateway(
-        IPCProviderGatewayRequest(action: "mode.status"))
-      try applyProviderGatewayStatus(gateway.resultJSON)
-    } catch {
-      guard BridgeServiceErrorMessage.remoteFailure(error)?.code == "invalid_state" else {
-        throw error
-      }
-      let gateway = try await client.providerGateway(
-        IPCProviderGatewayRequest(action: "status"))
-      try applyProviderGatewayStatus(gateway.resultJSON)
-    }
+    applyProviderGatewayModeStatus(try await ProviderGatewayCommands.modeStatus(using: client))
   }
 
-  func applyProviderGatewayStatus(_ resultJSON: String) throws {
-    let mode = try JSONDecoder().decode(ProviderGatewayMode.self, from: Data(resultJSON.utf8))
+  @discardableResult
+  func applyProviderGatewayStatus(_ resultJSON: String) throws -> ProviderGatewayModeStatus {
+    let mode = try ProviderGatewayModeStatus(resultJSON: resultJSON)
+    applyProviderGatewayModeStatus(mode)
+    return mode
+  }
+
+  private func applyProviderGatewayModeStatus(_ mode: ProviderGatewayModeStatus) {
     applyApplicationMode(
-      lightweight: mode.mode == .lite,
+      lightweight: mode.isLightweight,
       transition: mode.transition,
       error: mode.error,
-      gatewayEnabled: mode.gateway.enabled
+      gatewayEnabled: mode.gatewayEnabled
     )
   }
 
@@ -98,14 +67,12 @@ extension BridgeServiceAppModel {
       guard let self else { return }
       do {
         let value = try BridgeDesktopEmbeddedDSHCommand.request(envelope.payload)
-        guard value.action != "clients.configuration" else {
-          throw ProviderGatewayCopyError.protectedConfiguration
+        guard value.action != ProviderGatewayCommands.connectionConfigurationAction else {
+          throw ProviderGatewayCommandError.protectedConfiguration
         }
         let response = try await self.currentClient().providerGateway(
           IPCProviderGatewayRequest(action: value.action, payloadJSON: value.payloadJSON))
-        if ["status", "mode.status", "mode.set", "mode.cancel", "onboarding.complete"].contains(
-          value.action)
-        {
+        if ProviderGatewayCommands.reportsModeStatus(value.action) {
           try self.applyProviderGatewayStatus(response.resultJSON)
         }
         self.appendEmbeddedDSHReceipt(
@@ -121,17 +88,17 @@ extension BridgeServiceAppModel {
       guard let self else { return }
       do {
         let value = try BridgeDesktopEmbeddedDSHCommand.request(envelope.payload)
-        guard value.action == "clients.configuration" else {
-          throw ProviderGatewayCopyError.invalidAction
+        guard value.action == ProviderGatewayCommands.connectionConfigurationAction else {
+          throw ProviderGatewayCommandError.invalidAction
         }
         let response = try await self.currentClient().providerGateway(
           IPCProviderGatewayRequest(action: value.action, payloadJSON: value.payloadJSON))
-        let result = try JSONDecoder().decode(
-          ProviderGatewayConfiguration.self, from: Data(response.resultJSON.utf8))
+        let result = try ProviderGatewayCommands.connectionConfiguration(
+          resultJSON: response.resultJSON)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        guard pasteboard.setString(result.configuration, forType: .string) else {
-          throw ProviderGatewayCopyError.clipboardUnavailable
+        guard pasteboard.setString(result, forType: .string) else {
+          throw ProviderGatewayCommandError.clipboardUnavailable
         }
         self.appendEmbeddedDSHReceipt(
           .init(requestID: envelope.requestID, resultJSON: "{\"copied\":true}"))

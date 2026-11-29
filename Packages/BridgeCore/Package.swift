@@ -151,7 +151,7 @@ let package = Package(
   targets: [
     .target(
       name: "BridgeDesktopUI",
-      dependencies: ["BridgeServiceAppCore", "BridgeAgentCore", "BridgeIPC"],
+      dependencies: ["BridgeServiceAppCore", "BridgeAgentCore", "BridgeIPC", "BridgeMCP"],
       resources: [.process("Resources")]
     ),
     .target(name: "BridgeDomain"),
@@ -276,7 +276,6 @@ let package = Package(
     .target(
       name: "BridgeModelGateway",
       dependencies: [
-        "BridgeProviderRuntime", "BridgeACP", "BridgeSecurity",
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOHTTP1", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
@@ -310,7 +309,7 @@ let package = Package(
     .target(
       name: "BridgeDeepSeekHarnessDesktop",
       dependencies: [
-        "BridgeACP", "BridgeAgentCore", "BridgeDomain", "BridgeSecurity",
+        "BridgeACP", "BridgeAgentCore", "BridgeSecurity",
         "BridgeDeepSeekHarnessACP",
         .product(name: "Crypto", package: "swift-crypto"),
         .product(name: "NIOCore", package: "swift-nio"),
@@ -377,7 +376,7 @@ let package = Package(
     ),
     .target(
       name: "BridgeIPC",
-      dependencies: ["BridgeMCP"]
+      dependencies: ["BridgeAgentCore", "BridgeMCP"]
     ),
     .target(
       name: "BridgeLocalMCP",
@@ -441,20 +440,20 @@ let package = Package(
         "BridgeServiceTunnel",
         "BridgeSubagentRounds",
         "BridgeWorkbenchService",
-        "BridgeProviderRuntime", "BridgeModelGateway",
+        "BridgeProviderRuntime",
         "BridgeACP",
         "BridgeEmbeddedDSH",
         "BridgeAgentCore",
         "BridgeAntigravityCLI",
         "BridgePiRPC",
         "BridgeQoderSDK",
-        "BridgeClaudeSDK",
         "BridgeCodexRPC",
         "BridgeCodexService",
         "BridgeDirectCommand",
         "BridgeDomain",
         "BridgeDeepSeekHarnessACP",
         "BridgeDeepSeekHarnessDesktop",
+        "BridgeFiles",
         "BridgeLegacyImport",
         "BridgeIPC",
         "BridgeMCP",
@@ -482,6 +481,7 @@ let package = Package(
     .target(
       name: "BridgeDesktopShell",
       dependencies: [
+        "BridgeAgentCore",
         "BridgeDesktopUI",
         "BridgeIPC",
         "BridgeMCP",
@@ -497,7 +497,6 @@ let package = Package(
       name: "CodexBridgeWindowsApp",
       dependencies: [
         "BridgeWindowsShell",
-        "BridgeIPC",
         "BridgeLocalMCP",
       ],
       linkerSettings: [

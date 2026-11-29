@@ -1,18 +1,13 @@
 import BridgeAgentCore
 @_exported import BridgeAgentSetup
-import BridgeAntigravityCLI
 import BridgeCodexRPC
 import BridgeCodexService
-import BridgeDeepSeekHarnessACP
 import BridgeDeepSeekHarnessDesktop
 import BridgeDirectCommand
 import BridgeDomain
 import BridgeFiles
 import BridgeLegacyImport
 import BridgeMCP
-import BridgeOpenCodeACP
-import BridgePiRPC
-import BridgeQoderSDK
 import BridgeSecurity
 import BridgeServiceApplication
 import BridgeServiceCore
@@ -131,108 +126,11 @@ public actor ServiceComposition {
     let deepSeekDesktopProvider = try ServiceDeepSeekDesktopAssembly.make(
       paths: paths, store: store, projects: projects, settings: settings,
       secretStore: secretStore, installer: deepSeekDesktopInstaller)
-    let qoderDistribution: @Sendable (AgentInstallation) async throws -> QoderDistribution = {
-      [settings] installation in
-      if let configured = try await settings.qoderInstallationDistribution(
-        installationID: installation.id.rawValue)
-      {
-        return configured
-      }
-      if let configured = try await settings.qoderExecutableDistribution(
-        path: installation.executablePath)
-      {
-        return configured
-      }
-      if let executable = QoderDistribution.identify(executablePath: installation.executablePath) {
-        return executable
-      }
-      throw AgentRuntimeError.invalidRequest("qoder.distribution")
-    }
-    let agentProviders: [any AgentProvider] = [
-      try ServiceClaudeAssembly.make(
-        stateDirectory: paths.agentStateURL, projects: projects, settings: settings,
-        runtimeBindings: setupRuntimeBindings, mcp: agentMCP),
-      try QoderSDKProvider(
-        configuration: QoderSDKProviderConfiguration(
-          runtimeBaseDirectory: paths.agentStateURL
-            .appendingPathComponent("QoderSDK", isDirectory: true).path,
-          sourceEnvironment: qoderEnvironment,
-          runtimeConfiguration: { installation in
-            let distribution = try await qoderDistribution(installation)
-            let runtime = try await settings.qoderRuntimeSettings(distribution: distribution)
-            if let staged = await setupRuntimeBindings.staged(for: installation.executablePath) {
-              return QoderSDKRuntimeConfiguration(
-                distribution: distribution, nodeExecutablePath: staged.nodeExecutablePath,
-                sdkRoot: staged.sdkRoot)
-            }
-            if runtime.activeInstallationID != installation.id.rawValue,
-              let node = installation.artifacts.first(where: { $0.role == .nodeInterpreter }),
-              let manifest = installation.artifacts.first(where: { $0.role == .runtimeManifest })
-            {
-              return QoderSDKRuntimeConfiguration(
-                distribution: distribution, nodeExecutablePath: node.canonicalPath,
-                sdkRoot: URL(fileURLWithPath: manifest.canonicalPath).deletingLastPathComponent()
-                  .path)
-            }
-            return QoderSDKRuntimeConfiguration(
-              distribution: distribution,
-              nodeExecutablePath: runtime.nodeExecutablePath,
-              sdkRoot: runtime.sdkRoot
-            )
-          },
-          resources: { [agentMCP] request, installation in
-            let distribution = try await qoderDistribution(installation)
-            return try await ServiceAgentMCPResources.qoder(
-              request: request,
-              installation: installation,
-              distribution: distribution,
-              configurations: agentMCP
-            )
-          },
-          configuredMCPServerCount: { [agentMCP] installation in
-            let distribution = try await qoderDistribution(installation)
-            let scope: ServiceAgentMCPScope = distribution == .cn ? .qoderCN : .qoderInternational
-            return try await agentMCP[scope]?.enabledServerCount() ?? 0
-          }
-        )
-      ),
-      try PiRPCProvider(
-        configuration: PiRPCProviderConfiguration(
-          runtimeBaseDirectory: paths.agentStateURL
-            .appendingPathComponent("PiRPC", isDirectory: true).path,
-          mcpServersProvider: { [agentMCP] in
-            guard let configuration = agentMCP[.pi] else {
-              throw AgentRuntimeError.invalidRequest("pi.mcp_scope")
-            }
-            return try await configuration.enabledRuntimeConfigurations()
-          }
-        )
-      ),
-      try AntigravityCLIProvider(),
-      try OpenCodeACPProvider(
-        configuration: OpenCodeACPProviderConfiguration(
-          persistentStateBaseDirectory: paths.agentStateURL.path
-        )
-      ),
-      try DeepSeekHarnessProvider(
-        acp: DeepSeekHarnessACPProvider(
-          configuration: DeepSeekHarnessACPProviderConfiguration(
-            runtimeBaseDirectory: paths.agentStateURL
-              .appendingPathComponent("DeepSeekHarnessACP", isDirectory: true).path,
-            persistentStateBaseDirectory: paths.agentStateURL
-              .appendingPathComponent("DeepSeekHarnessSessions", isDirectory: true).path,
-            environmentProvider: { [agentCredentials] installation in
-              try await agentCredentials.runtimeEnvironment(for: installation)
-            },
-            mcpServersProvider: { [deepSeekHarnessMCP] in
-              try await deepSeekHarnessMCP.enabledRuntimeConfigurations()
-            }
-          )),
-        desktop: deepSeekDesktopProvider,
-        modeProvider: { _ in .acp }
-      ),
-      deepSeekDesktopProvider,
-    ]
+    let agentProviders = try ServiceAgentProviderAssembly.make(
+      paths: paths, projects: projects, settings: settings, agentMCP: agentMCP,
+      deepSeekHarnessMCP: deepSeekHarnessMCP, agentCredentials: agentCredentials,
+      setupRuntimeBindings: setupRuntimeBindings, deepSeekDesktopProvider: deepSeekDesktopProvider,
+      qoderEnvironment: qoderEnvironment)
     let agentRegistry = ServiceAgentRegistry(
       store: store,
       providers: agentProviders,

@@ -206,6 +206,7 @@ actor EmbeddedDSHClient {
       "session.content", "session.search", "session.receipt", "session.bindingSnapshot",
       "session.stopStatus",
       "models.list", "models.discover", "permissions.get", "settings.get", "context.get",
+      "orchestrator.settings.get",
       "skills.list",
       "subagents.list", "subagents.history", "plugins.list", "plugins.installStatus",
       "configuration.status", "mcp.list", "client.graph", "client.bundle", "client.stream.poll",

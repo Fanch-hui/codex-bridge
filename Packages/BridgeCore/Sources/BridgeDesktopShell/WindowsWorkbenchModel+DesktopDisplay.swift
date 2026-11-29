@@ -13,34 +13,13 @@
       canResume: Bool,
       pendingUserInput: Bool = false
     ) -> BridgeDesktopTaskRow {
-      let task = session.latestTask
-      return BridgeDesktopTaskRow(
-        taskID: task.taskID,
-        sessionID: session.sessionID,
-        title: WorkbenchTaskTextPresentation.sessionMenuTitle(
-          title: session.title,
-          turnCount: session.turnCount
-        ),
-        projectID: task.projectID,
+      BridgeDesktopTaskPresentation.sessionRow(
+        session,
         projectName: projectName,
-        source: task.sourceDisplayName,
-        sourceKinds: session.sourceKinds,
-        provider: task.providerDisplayName,
-        providerID: task.providerIdentifier,
-        status: desktopStatusLabel(
-          task, canContinue: canResume, pendingUserInput: pendingUserInput
-        ),
-        updatedAt: task.updatedAt,
-        turnCount: session.turnCount,
-        selected: session.tasks.contains(where: { $0.taskID == selectedTaskID }),
-        isRunning: task.isRunning,
-        isActive: task.isActive,
-        canInterrupt: TaskInspectorPresentation.canInterrupt(task),
-        canStop: task.isActive,
+        selectedTaskID: selectedTaskID,
         canSteer: canSteer,
         canResume: canResume,
-        canRestart: task.canRestart,
-        canDelete: session.tasks.allSatisfy { $0.isTerminal }
+        pendingUserInput: pendingUserInput
       )
     }
 
@@ -60,86 +39,20 @@
       let entries =
         conversationEntries
         ?? (conversation?.entries ?? []).map {
-          conversationEntry($0, providerID: task.providerIdentifier)
+          BridgeDesktopConversationPresentation.entry($0, providerID: task.providerIdentifier)
         }
-      let activity = task.recentActivity.map {
-        BridgeDesktopActivityRow(
-          id: "activity:\(task.taskID):\($0.sequence)",
-          sequence: $0.sequence,
-          kind: $0.kind,
-          summary: $0.summary,
-          occurredAt: $0.occurredAt
-        )
-      }
-      let resolvedSession =
-        session
-        ?? WorkbenchSessionItem(
-          sessionID: task.effectiveSessionID ?? task.taskID,
-          providerID: task.providerIdentifier,
-          providerDisplayName: task.providerDisplayName,
-          providerSystemImage: task.providerSystemImage,
-          projectID: task.projectID,
-          tasks: [task]
-        )
-      let failure = task.failurePresentation
-      return BridgeDesktopTaskDetail(
-        taskID: task.taskID,
-        sessionID: resolvedSession.sessionID,
-        title: WorkbenchTaskTextPresentation.sessionMenuTitle(
-          title: resolvedSession.title,
-          turnCount: resolvedSession.turnCount
-        ),
+      return BridgeDesktopTaskPresentation.detail(
+        task,
+        session: session,
         projectName: projectName,
-        source: task.sourceDisplayName,
-        sourceKind: task.workbenchSourceKind.rawValue,
-        status: desktopStatusLabel(
-          task, canContinue: canResume, pendingUserInput: pendingUserInput
-        ),
-        isTerminal: task.isTerminal,
-        provider: task.providerDisplayName,
-        providerID: task.providerIdentifier,
-        model: taskModelLabel(task),
-        installationID: task.installationID,
-        executionModel: task.executionModel,
-        executionEffort: task.executionEffort,
-        permissionMode: task.permissionMode,
-        currentStep: task.currentStep,
-        usage: task.usage,
-        resultSummary: task.resultSummary,
-        failureCode: task.failureCode,
-        failureReason: failure?.reason,
-        failureNextAction: failure?.nextAction,
-        failureDiagnostic: failure?.diagnostic,
-        changedFiles: task.changedFiles,
-        attachmentPaths: task.attachmentPaths,
-        activity: activity,
-        conversation: entries,
-        conversationState: BridgeDesktopConversationState(
-          conversation: conversation,
-          activity: CodexActivityPresentation(
-            task: task,
-            activity: conversation?.activity ?? .idle,
-            pendingUserInput: pendingUserInput,
-            canContinue: canResume
-          )
-        ),
-        canInterrupt: TaskInspectorPresentation.canInterrupt(task),
-        canStop: task.isActive,
-        canSteer: canSteer,
-        canOpenNativeSession: task.canOpenNativeSession,
+        modelDisplayName: nil,
+        conversation: conversation,
+        entries: entries,
         permissionRemediation: permissionRemediation,
-        turnCount: resolvedSession.turnCount,
+        installations: installations,
         canResume: canResume,
-        canRestart: task.canRestart,
-        queuePosition: task.queuePosition,
-        queueOccupantTaskID: task.queueOccupantTaskID,
-        queueRequestedAt: task.queueRequestedAt,
-        handoffPrompt: task.isTerminal
-          ? "请先生成服务端交接预览；确认前不会发送任务。" : nil,
-        handoffProviders: TaskHandoffSummary.providers(
-          excluding: task.providerIdentifier, installations: installations
-        ).map { BridgeDesktopChoice(id: $0.id, title: $0.name) },
-        updatedAt: task.updatedAt
+        canSteer: canSteer,
+        pendingUserInput: pendingUserInput
       )
     }
 
@@ -239,32 +152,5 @@
       }
     }
 
-    private static func conversationEntry(
-      _ entry: TaskConversationModel.Entry,
-      providerID: String
-    ) -> BridgeDesktopConversationEntry {
-      WindowsConversationEntryPresenter.make(entry, providerID: providerID)
-    }
-
-    private static func taskModelLabel(_ task: MCPServiceTaskSnapshot) -> String? {
-      guard let model = task.executionModel?.trimmingCharacters(in: .whitespacesAndNewlines),
-        !model.isEmpty
-      else { return nil }
-      guard let effort = task.executionEffort?.trimmingCharacters(in: .whitespacesAndNewlines),
-        !effort.isEmpty
-      else { return model }
-      return "\(model) · \(BridgeDesktopPresentation.extendedReasoningTitle(effort))"
-    }
-
-    private static func desktopStatusLabel(
-      _ task: MCPServiceTaskSnapshot,
-      canContinue: Bool,
-      pendingUserInput: Bool = false
-    ) -> String {
-      if pendingUserInput { return "等待回答" }
-      return WorkbenchTaskTextPresentation.sessionStatusLabel(
-        task.status, canContinue: canContinue
-      )
-    }
   }
 #endif

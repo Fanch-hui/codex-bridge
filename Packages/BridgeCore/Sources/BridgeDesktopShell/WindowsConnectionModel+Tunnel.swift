@@ -7,25 +7,8 @@
     /// `nil` until a Service status round trip has completed.
     var projectedTunnel: BridgeDesktopTunnelState? {
       guard let tunnel = serviceStatus?.tunnel else { return nil }
-      let connected = connectionState == .connected
-      return BridgeDesktopTunnelState(
-        configured: tunnel.configured,
-        enabled: tunnel.enabled,
-        helperAvailable: tunnel.helperAvailable,
-        tunnelID: tunnel.tunnelID,
-        httpProxy: tunnel.httpProxy,
-        lifecycle: tunnel.lifecycle,
-        acceptsRemoteSubmissions: tunnel.acceptsRemoteSubmissions,
-        actionRequired: tunnel.actionRequired,
-        lastSuccessfulPollAt: tunnel.lastSuccessfulPollAt,
-        localHealthReady: tunnel.localHealthReady,
-        isReconnecting: tunnel.isReconnecting,
-        canConfigure: connected && tunnel.helperAvailable,
-        canSetHTTPProxy: connected,
-        canConnect: connected && tunnel.configured && tunnel.helperAvailable && !tunnel.enabled,
-        canDisconnect: connected && tunnel.enabled,
-        canClear: connected && tunnel.configured
-      )
+      return BridgeDesktopConnectionPresentation.tunnel(
+        tunnel, serviceConnected: connectionState == .connected)
     }
 
     func configureTunnel(tunnelID: String, runtimeKey: String) async {

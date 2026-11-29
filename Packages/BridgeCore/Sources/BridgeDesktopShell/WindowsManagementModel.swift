@@ -211,7 +211,7 @@
       let desktopInstallationItems = agentInstallations.map { installation in
         let canToggle =
           agentActions && (installation.isEnabled || installation.availability == "available")
-        return WindowsDesktopAgentPresentation.installation(
+        return BridgeDesktopConnectionPresentation.installation(
           installation,
           canToggle: canToggle,
           canReprobe: agentActions,
@@ -254,7 +254,7 @@
         installationItems: desktopInstallationItems,
         isManagingAgents: agentBusy || agentLoading,
         agentOperationRevision: agentOperationRevision,
-        setupOperations: agentSetupOperations.map(WindowsDesktopUIStateBuilder.agentSetupState)
+        setupOperations: agentSetupOperations.map(BridgeDesktopConnectionPresentation.agentSetup)
       )
       displayBox.store(
         WindowsManagementDisplay(

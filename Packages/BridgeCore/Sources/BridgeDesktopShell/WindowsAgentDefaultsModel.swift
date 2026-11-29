@@ -201,7 +201,7 @@
       let providerName = providerIndex.map { providers[$0].displayName } ?? "—"
       let desktopProviders = providers.map(WindowsDesktopAgentPresentation.provider)
       let desktopInstallations = installations.map { installation in
-        WindowsDesktopAgentPresentation.installation(
+        BridgeDesktopConnectionPresentation.installation(
           installation,
           canToggle: !busy
             && (installation.isEnabled || installation.availability == "available"),

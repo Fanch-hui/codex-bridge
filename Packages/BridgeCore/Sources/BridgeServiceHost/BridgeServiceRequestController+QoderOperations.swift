@@ -42,16 +42,8 @@ extension BridgeServiceRequestController {
     var probeRoot: String?
     if let selected = payload.probeProjectID {
       guard providerID == .claudeCode else { throw BridgeMCPQueryError.contractRejected }
-      let projectID =
-        selected.isEmpty
-        ? try await composition.settings.string(for: .defaultWorkspaceProjectID) : selected
-      guard let projectID,
-        let project = try await composition.projects.projects().first(where: {
-          $0.id.rawValue == projectID
-        })
-      else { throw BridgeMCPQueryError.projectNotFound }
-      try project.root.validateCurrentIdentity()
-      probeRoot = project.root.canonicalPath
+      probeRoot = try await composition.application.serviceAgentProbeProjectRoot(
+        selectedProjectID: selected, deadline: Self.deadline())
     }
     let record = try await composition.application.serviceRegisterManagedAgent(
       try ServiceAgentRegistrationRequest(

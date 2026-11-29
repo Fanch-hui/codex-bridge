@@ -45,6 +45,7 @@ export async function startEngine(home, { sharedProviders = false, bridgeSkills 
       { id: 'session-skills', name: pathToFileURL(join(hostDirectory, 'skill-catalog.mjs')).href },
       { id: 'settings-controller', name: '@deepseek-ai/dsh-api-settings-controller' },
       { id: 'cordis-host-runner', name: '@deepseek-ai/dsh-cordis-host-runner' },
+      { id: 'orchestrator', name: pathToFileURL(join(hostDirectory, '..', 'node_modules', 'dsh-plugin-orchestrator', 'lib', 'index.js')).href },
       ...sharedProviders ? [] : [
         { id: 'chatgpt-siwc', name: pathToFileURL(join(hostDirectory, '..', 'node_modules', 'dsh-plugin-chatgpt-siwc', 'lib', 'index.js')).href },
         { id: 'llm-zcode', name: pathToFileURL(join(hostDirectory, '..', 'node_modules', 'dsh-zcode', 'lib', 'index.js')).href },

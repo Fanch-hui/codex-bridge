@@ -1,3 +1,4 @@
+import BridgeMCP
 import BridgeServiceCore
 
 extension BridgeServiceApplication {
@@ -13,6 +14,23 @@ extension BridgeServiceApplication {
   ) async throws -> String? {
     try Self.checkDeadline(deadline)
     return try await defaultWorkspaceProjectID()
+  }
+
+  /// Canonical root of the project an agent probe runs in. An empty selection means the stored
+  /// default workspace.
+  public func serviceAgentProbeProjectRoot(
+    selectedProjectID: String,
+    deadline: ContinuousClock.Instant
+  ) async throws -> String {
+    try Self.checkDeadline(deadline)
+    let projectID =
+      selectedProjectID.isEmpty
+      ? try await settings.string(for: .defaultWorkspaceProjectID) : selectedProjectID
+    guard let projectID,
+      let project = try await projects.projects().first(where: { $0.id.rawValue == projectID })
+    else { throw BridgeMCPQueryError.projectNotFound }
+    try project.root.validateCurrentIdentity()
+    return project.root.canonicalPath
   }
 
   func rejectDefaultWorkspaceRemoval(projectID: String) async throws {

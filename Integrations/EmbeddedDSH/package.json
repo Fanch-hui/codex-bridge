@@ -24,6 +24,7 @@
     "@deepseek-ai/dsh-web": "0.2.2-rc.5",
     "@deepseek-ai/dsh-web-app": "0.2.2-rc.5",
     "dsh-plugin-chatgpt-siwc": "0.9.7",
+    "dsh-plugin-orchestrator": "0.2.3",
     "pnpm": "11.28.5",
     "yaml": "2.9.1",
     "dsh-zcode": "file:vendor/dsh-zcode-0.2.1.tgz",

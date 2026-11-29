@@ -27,7 +27,7 @@ public struct ClaudeSDKProvider: AgentProvider, AgentInstallationArtifactProvidi
       try Self.requireAuthenticated(metadata)
       let version = metadata["cliVersion"]?.stringValue
       guard let version, !version.isEmpty else { throw ACPError.invalidMessage }
-      let models = try ClaudeModelCatalog.parse(metadata["models"] ?? .array([]))
+      let models = try SDKHostModelCatalog.parse(metadata["models"] ?? .array([]))
       let installation = try AgentInstallation(
         id: request.installation.id, providerID: .claudeCode,
         executablePath: request.installation.executablePath, version: version,
@@ -72,7 +72,7 @@ public struct ClaudeSDKProvider: AgentProvider, AgentInstallationArtifactProvidi
     let metadata = try await inspect(
       installation: installation, method: "claude/catalog", projectRoot: projectRoot)
     try Self.requireAuthenticated(metadata)
-    return try ClaudeModelCatalog.parse(metadata["models"] ?? .array([]))
+    return try SDKHostModelCatalog.parse(metadata["models"] ?? .array([]))
   }
 
   func inspect(
@@ -185,7 +185,7 @@ public struct ClaudeSDKProvider: AgentProvider, AgentInstallationArtifactProvidi
       guard metadata["sessionID"]?.stringValue == sessionID,
         metadata["configScopeDigest"]?.stringValue == scope
       else { throw AgentRuntimeError.sessionMismatch }
-      let models = try ClaudeModelCatalog.parse(metadata["models"] ?? .array([]))
+      let models = try SDKHostModelCatalog.parse(metadata["models"] ?? .array([]))
       let capabilities = Self.capabilities(models: models, metadata: metadata, request: request)
       guard capabilities.supports(request.requiredCapabilities) else {
         throw AgentRuntimeError.invalidRequest("claude.capabilities")

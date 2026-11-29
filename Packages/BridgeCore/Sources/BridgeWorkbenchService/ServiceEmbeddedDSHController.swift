@@ -331,6 +331,7 @@ public actor ServiceEmbeddedDSHController {
     let priority = [
       "session.prompt", "session.stop", "session.cancelBinding", "approval.answer",
       "question.answer", "commands.execute", "session.selectModel", "session.setTeamMode",
+      "session.setOrchestrator", "session.setOrchestratorRole",
       "permissions.set",
       "session.scope", "session.bindingSnapshot", "session.receipt", "session.stopStatus",
       "context.get", "context.set", "workspace.release", "workspace.cancel",
@@ -451,6 +452,8 @@ public actor ServiceEmbeddedDSHController {
     let allowed: Set<String> = [
       "status", "session.prompt", "session.stop", "session.history",
       "session.selectModel", "session.setTeamMode",
+      "session.setOrchestrator", "session.setOrchestratorRole",
+      "orchestrator.settings.get", "orchestrator.settings.save",
       "session.rename", "session.fork", "session.archive", "session.unarchive", "session.delete",
       "auth.status", "settings.get", "settings.save", "settings.remove", "auth.begin",
       "context.get", "context.set",
@@ -479,7 +482,7 @@ public actor ServiceEmbeddedDSHController {
   private static func isMutationAction(_ action: String) -> Bool {
     ![
       "status", "events", "models.list", "auth.status", "settings.get", "permissions.get",
-      "context.get", "search.settings.get",
+      "context.get", "search.settings.get", "orchestrator.settings.get",
       "session.list",
       "session.history", "session.search", "session.content", "pending.list",
       "subagents.list", "subagents.agents",

@@ -31,6 +31,7 @@ import { ContextPolicy, contextPolicySymbol } from './context-policy.mjs';
 import { cancelNativeSubagentInput } from './native-subagent-inputs.mjs';
 import { stopWithScopes } from './session-stop.mjs';
 import { setTeamMode } from './team-mode.mjs';
+import { orchestratorSettings, saveOrchestratorSettings, setOrchestrator, setOrchestratorRole, orchestratorEnabled } from './orchestrator.mjs';
 import { importTask } from './task-import.mjs';
 import { confirmedResponses } from '../node_modules/dsh-plugin-chatgpt-siwc/lib/provider/durability.js';
 
@@ -229,8 +230,12 @@ export class Actions {
       case 'session.search': return this.sessionSearch.search(p, signal);
       case 'session.receipt': return this.sessions.receipt(p);
       case 'session.resumePending': return this.sessions.resumePending(p);
-      case 'session.selectModel': return this.selectModel(p);
+      case 'session.selectModel': return this.selectModel(p, signal);
       case 'session.setTeamMode': return setTeamMode(ctx, this.sessions, p);
+      case 'session.setOrchestrator': return setOrchestrator(ctx, this.sessions, p);
+      case 'session.setOrchestratorRole': return setOrchestratorRole(ctx, this.sessions, p);
+      case 'orchestrator.settings.get': return orchestratorSettings(ctx);
+      case 'orchestrator.settings.save': return saveOrchestratorSettings(ctx, p);
       case 'session.updateQueue':
         return this.sessions.withExecution(p.sessionId, () => ctx.sessionController.updateQueue(p));
       case 'commands.list': return { items: ctx.commands.list(p.sessionId ? await this.sessions.agent(p.sessionId) : undefined) };
@@ -353,7 +358,11 @@ export class Actions {
     }
     return this.client.rpc(p, signal);
   }
-  async selectModel(params) {
+  async selectModel(params, signal) {
+    if (await orchestratorEnabled(this.ctx, params.sessionId, signal)) {
+      const agent = await this.sessions.agent(params.sessionId);
+      return { selected: { ...agent.model.current() }, orchestrated: true };
+    }
     const result = await this.ctx.sessionController.selectModel(params);
     // The upstream session operation persists the default asynchronously.
     await this.ctx.agentDefaultModel.saveSelection(result.selected);

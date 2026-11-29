@@ -93,7 +93,7 @@ public struct SecureProjectFileWriter: Sendable {
       )
       guard rootFD >= 0 else { throw PathSecurityError.writeFailed(errno) }
       defer { close(rootFD) }
-      try validateRootDescriptor(rootFD, root: resolver.root)
+      try SecureProjectDescriptorChecks.validateRoot(rootFD, root: resolver.root)
       let components = relativePath.components
       guard !components.isEmpty else { throw PathSecurityError.invalidRelativePath("empty path") }
       let parentFD = try openParentDirectory(
@@ -136,7 +136,7 @@ public struct SecureProjectFileWriter: Sendable {
       )
       guard rootFD >= 0 else { throw PathSecurityError.readFailed(errno) }
       defer { close(rootFD) }
-      try validateRootDescriptor(rootFD, root: resolver.root)
+      try SecureProjectDescriptorChecks.validateRoot(rootFD, root: resolver.root)
 
       var current = rootFD
       for (index, component) in relativePath.components.enumerated() {
@@ -153,11 +153,13 @@ public struct SecureProjectFileWriter: Sendable {
         current = next
       }
       defer { close(current) }
-      let metadata = try validateRegularDescriptor(current, root: resolver.root)
+      let metadata = try SecureProjectDescriptorChecks.validateRegularFile(
+        current, root: resolver.root)
       guard metadata.st_size <= maximumBytes else {
         throw PathSecurityError.fileTooLarge(maximumBytes: maximumBytes)
       }
-      let data = try readFull(descriptor: current, maximumBytes: maximumBytes)
+      let data = try SecureProjectDescriptorChecks.readFull(
+        descriptor: current, maximumBytes: maximumBytes)
       return .digest(of: data)
     #endif
   }
@@ -179,7 +181,7 @@ public struct SecureProjectFileWriter: Sendable {
       )
       guard rootFD >= 0 else { throw PathSecurityError.readFailed(errno) }
       defer { close(rootFD) }
-      try validateRootDescriptor(rootFD, root: resolver.root)
+      try SecureProjectDescriptorChecks.validateRoot(rootFD, root: resolver.root)
 
       var current = rootFD
       for (index, component) in relativePath.components.enumerated() {
@@ -196,11 +198,13 @@ public struct SecureProjectFileWriter: Sendable {
         current = next
       }
       defer { close(current) }
-      let metadata = try validateRegularDescriptor(current, root: resolver.root)
+      let metadata = try SecureProjectDescriptorChecks.validateRegularFile(
+        current, root: resolver.root)
       guard metadata.st_size <= maximumBytes else {
         throw PathSecurityError.fileTooLarge(maximumBytes: maximumBytes)
       }
-      return try readFull(descriptor: current, maximumBytes: maximumBytes)
+      return try SecureProjectDescriptorChecks.readFull(
+        descriptor: current, maximumBytes: maximumBytes)
     #endif
   }
 
@@ -218,7 +222,7 @@ public struct SecureProjectFileWriter: Sendable {
         throw PathSecurityError.writeFailed(errno)
       }
       do {
-        let metadata = try validateRegularDescriptor(created, root: root)
+        let metadata = try SecureProjectDescriptorChecks.validateRegularFile(created, root: root)
         _ = metadata
         try writeAll(created, data: content)
         guard fsync(created) == 0 else { throw PathSecurityError.writeFailed(errno) }
@@ -255,7 +259,8 @@ public struct SecureProjectFileWriter: Sendable {
         guard metadata.st_size <= maximumBytes else {
           throw PathSecurityError.fileTooLarge(maximumBytes: maximumBytes)
         }
-        let existing = try readFull(descriptor: target, maximumBytes: maximumBytes)
+        let existing = try SecureProjectDescriptorChecks.readFull(
+          descriptor: target, maximumBytes: maximumBytes)
         let oldRevision = SecureFileRevision.digest(of: existing)
         if let expectedSHA256, expectedSHA256 != oldRevision.sha256 {
           throw PathSecurityError.revisionConflict
@@ -327,11 +332,12 @@ public struct SecureProjectFileWriter: Sendable {
       }
       guard reopened >= 0 else { throw PathSecurityError.pathChanged }
       defer { close(reopened) }
-      let metadata = try validateRegularDescriptor(reopened, root: root)
+      let metadata = try SecureProjectDescriptorChecks.validateRegularFile(reopened, root: root)
       guard metadata.st_size <= maximumBytes else {
         throw PathSecurityError.fileTooLarge(maximumBytes: maximumBytes)
       }
-      let data = try readFull(descriptor: reopened, maximumBytes: maximumBytes)
+      let data = try SecureProjectDescriptorChecks.readFull(
+        descriptor: reopened, maximumBytes: maximumBytes)
       guard SecureFileRevision.digest(of: data) == expectedRevision else {
         throw PathSecurityError.pathChanged
       }
@@ -364,7 +370,8 @@ public struct SecureProjectFileWriter: Sendable {
           }
           throw PathSecurityError.writeFailed(errno)
         }
-        guard validateDirectoryDescriptor(next, root: resolver.root) else {
+        guard SecureProjectDescriptorChecks.isDirectoryOnRootDevice(next, root: resolver.root)
+        else {
           close(next)
           throw PathSecurityError.pathEscapeBlocked
         }
@@ -376,54 +383,9 @@ public struct SecureProjectFileWriter: Sendable {
       return parent
     }
 
-    private func validateRootDescriptor(_ descriptor: Int32, root: RegisteredRoot) throws {
-      var metadata = stat()
-      guard fstat(descriptor, &metadata) == 0 else { throw PathSecurityError.writeFailed(errno) }
-      guard (metadata.st_mode & S_IFMT) == S_IFDIR else {
-        throw PathSecurityError.rootUnavailable
-      }
-      let identity = FileSystemIdentity(
-        device: UInt64(metadata.st_dev),
-        inode: UInt64(metadata.st_ino)
-      )
-      guard identity == root.identity else {
-        throw PathSecurityError.rootIdentityChanged
-      }
-    }
-
-    private func validateDirectoryDescriptor(_ descriptor: Int32, root: RegisteredRoot) -> Bool {
-      var metadata = stat()
-      guard fstat(descriptor, &metadata) == 0, (metadata.st_mode & S_IFMT) == S_IFDIR else {
-        return false
-      }
-      let identity = FileSystemIdentity(
-        device: UInt64(metadata.st_dev),
-        inode: UInt64(metadata.st_ino)
-      )
-      guard identity.device == root.identity.device else { return false }
-      return true
-    }
-
-    private func validateRegularDescriptor(_ descriptor: Int32, root: RegisteredRoot) throws -> stat
-    {
-      var metadata = stat()
-      guard fstat(descriptor, &metadata) == 0 else { throw PathSecurityError.writeFailed(errno) }
-      guard (metadata.st_mode & S_IFMT) == S_IFREG else {
-        throw PathSecurityError.unsupportedFileType
-      }
-      let identity = FileSystemIdentity(
-        device: UInt64(metadata.st_dev),
-        inode: UInt64(metadata.st_ino)
-      )
-      guard identity.device == root.identity.device else {
-        throw PathSecurityError.pathEscapeBlocked
-      }
-      return metadata
-    }
-
     private func validateReplaceableTarget(_ descriptor: Int32, root: RegisteredRoot) throws -> stat
     {
-      let metadata = try validateRegularDescriptor(descriptor, root: root)
+      let metadata = try SecureProjectDescriptorChecks.validateRegularFile(descriptor, root: root)
       guard metadata.st_nlink <= 1 else {
         throw PathSecurityError.unsupportedHardLink
       }
@@ -444,24 +406,6 @@ public struct SecureProjectFileWriter: Sendable {
         if count < 0, errno == EINTR { continue }
         throw PathSecurityError.writeFailed(errno)
       }
-    }
-
-    private func readFull(descriptor: Int32, maximumBytes: Int) throws -> Data {
-      var result = Data()
-      var buffer = [UInt8](repeating: 0, count: min(16 * 1_024, maximumBytes + 1))
-      while result.count <= maximumBytes {
-        let requested = min(buffer.count, maximumBytes + 1 - result.count)
-        let count = buffer.withUnsafeMutableBytes { bytes in
-          POSIXSystem.read(descriptor, bytes.baseAddress, requested)
-        }
-        if count == 0 { return result }
-        guard count > 0 else {
-          if errno == EINTR { continue }
-          throw PathSecurityError.readFailed(errno)
-        }
-        result.append(contentsOf: buffer.prefix(count))
-      }
-      throw PathSecurityError.fileTooLarge(maximumBytes: maximumBytes)
     }
 
   #endif

@@ -52,15 +52,11 @@ extension BridgeServiceAppModel {
         let mode = isLightweightMode ? "full" : "lite"
         let response = try await client.providerGateway(
           IPCProviderGatewayRequest(action: "mode.set", payloadJSON: "{\"mode\":\"\(mode)\"}"))
-        try applyProviderGatewayStatus(response.resultJSON)
-        var pending = try JSONDecoder().decode(
-          ModeTransition.self, from: Data(response.resultJSON.utf8))
+        var pending = try applyProviderGatewayStatus(response.resultJSON)
         while pending.transition == "waiting" {
           try await Task.sleep(for: .seconds(1))
           let status = try await client.providerGateway(IPCProviderGatewayRequest(action: "status"))
-          try applyProviderGatewayStatus(status.resultJSON)
-          pending = try JSONDecoder().decode(
-            ModeTransition.self, from: Data(status.resultJSON.utf8))
+          pending = try applyProviderGatewayStatus(status.resultJSON)
         }
         if let error = pending.error { errorMessage = error }
       } catch {
@@ -90,9 +86,4 @@ extension BridgeServiceAppModel {
     let status = try await client.providerGateway(IPCProviderGatewayRequest(action: "status"))
     try applyProviderGatewayStatus(status.resultJSON)
   }
-}
-
-private struct ModeTransition: Decodable {
-  let transition: String?
-  let error: String?
 }

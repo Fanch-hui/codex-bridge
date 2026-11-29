@@ -1,3 +1,4 @@
+import BridgeIPC
 import Foundation
 
 public enum BridgeDesktopWorkbenchPermissionMode: String, CaseIterable, Equatable, Sendable {
@@ -28,6 +29,15 @@ public enum BridgeDesktopWorkbenchPermissionMode: String, CaseIterable, Equatabl
 }
 
 public enum BridgeDesktopWorkbenchPresentation {
+  public static func taskHistoryProviderChoices(
+    _ providers: [IPCAgentProviderSummary]
+  ) -> [BridgeDesktopChoice] {
+    [BridgeDesktopChoice(id: "codex", title: "Codex")]
+      + providers.filter { $0.providerID != "codex" }.map {
+        BridgeDesktopChoice(id: $0.providerID, title: $0.displayName)
+      }
+  }
+
   /// The one way a message is inserted into a running conversation: Codex inserts natively
   /// (`queued` steer), other Agents interrupt the current step and continue with the message.
   public static func steerModes(supportsImmediateSteer: Bool) -> [BridgeDesktopChoice] {

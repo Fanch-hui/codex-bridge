@@ -29,11 +29,6 @@
 #if os(Windows) || os(Linux)
   import BridgeServiceAppCore
 
-  private struct TrayModeTransition: Decodable {
-    let transition: String?
-    let error: String?
-  }
-
   extension WindowsWorkbenchModel {
     func toggleApplicationModeFromTray() async {
       do {
@@ -42,15 +37,11 @@
         let mode = isLightweightMode ? "full" : "lite"
         let response = try await client.providerGateway(
           IPCProviderGatewayRequest(action: "mode.set", payloadJSON: "{\"mode\":\"\(mode)\"}"))
-        try applyProviderGatewayStatus(response.resultJSON)
-        var pending = try JSONDecoder().decode(
-          TrayModeTransition.self, from: Data(response.resultJSON.utf8))
+        var pending = try applyProviderGatewayStatus(response.resultJSON)
         while pending.transition == "waiting" {
           try await Task.sleep(for: .seconds(1))
           let status = try await client.providerGateway(IPCProviderGatewayRequest(action: "status"))
-          try applyProviderGatewayStatus(status.resultJSON)
-          pending = try JSONDecoder().decode(
-            TrayModeTransition.self, from: Data(status.resultJSON.utf8))
+          pending = try applyProviderGatewayStatus(status.resultJSON)
         }
         if let error = pending.error { feedback.postAlert(error) }
       } catch {

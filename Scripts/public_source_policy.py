@@ -47,7 +47,7 @@ def is_public_path(path):
             or pure.name.lower().startswith("test_")
             or pure.name == "desktop-ui-test-support.cjs"
             or pure.name == "generate-codex-schemas.sh"
-            or pure.name in {"verify-stage0.sh", "verify-mcp-inspector.sh"}
+            or pure.name in {"verify-stage0.sh", "verify-mcp-inspector.sh", "check-module-boundaries.py"}
         )
     if parts[0] == "Packages":
         if path in {"Packages/BridgeCore/Package.swift", "Packages/BridgeCore/Package.resolved"}:

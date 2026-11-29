@@ -98,7 +98,7 @@ public struct QoderSDKProvider: AgentProvider, AgentInstallationArtifactProvidin
     do {
       let metadata = try await inspect(installation: request.installation)
       guard let version = metadata["cliVersion"]?.stringValue else { throw ACPError.invalidMessage }
-      let models = try QoderModelCatalog.parse(metadata["models"] ?? .array([]))
+      let models = try SDKHostModelCatalog.parse(metadata["models"] ?? .array([]))
       guard !models.isEmpty else {
         throw AgentRuntimeError.invalidRequest("qoder.models_unavailable")
       }
@@ -127,7 +127,7 @@ public struct QoderSDKProvider: AgentProvider, AgentInstallationArtifactProvidin
     -> [AgentModelDescriptor]
   {
     let metadata = try await inspect(installation: installation)
-    return try QoderModelCatalog.parse(metadata["models"] ?? .array([]))
+    return try SDKHostModelCatalog.parse(metadata["models"] ?? .array([]))
   }
 
   /// Queries the native account without starting a model task.
@@ -222,7 +222,7 @@ public struct QoderSDKProvider: AgentProvider, AgentInstallationArtifactProvidin
       let session = try store.binding(
         request: request, installation: installation,
         distribution: profile.distribution, accountScope: accountScope, sessionID: sessionID)
-      let models = try QoderModelCatalog.parse(metadata["models"] ?? .array([]))
+      let models = try SDKHostModelCatalog.parse(metadata["models"] ?? .array([]))
       if !request.attachments.isEmpty {
         guard let model = request.model,
           models.first(where: { $0.id == model })?.inputModalities?.contains(.image) == true
