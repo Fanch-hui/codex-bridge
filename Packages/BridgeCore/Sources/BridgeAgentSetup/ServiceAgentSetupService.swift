@@ -41,8 +41,43 @@ package struct ServiceAgentSetupService: Sendable {
       candidates: { try await candidates($0) },
       configure: { try await configure($0, runtime: $1) },
       verify: { try await verify($0, runtime: $1, input: $2) },
-      login: { try ServiceAgentSetupLogin.command(request: $0, runtime: $1, paths: paths) },
+      login: { try await login($0, runtime: $1) },
       probeLogin: { try await probeLogin($0, runtime: $1) })
+  }
+
+  func login(_ request: IPCAgentSetupRequest, runtime: ServiceAgentSetupRuntime) async throws
+    -> IPCAgentSetupLoginCommand?
+  {
+    var workingDirectory = paths.supervisorScratchURL.path
+    if request.providerID == AgentProviderID.claudeCode.rawValue {
+      do {
+        guard
+          let project = try await ServiceClaudeAssembly.probeDirectory(
+            projects: projects, settings: settings)
+        else { throw ServiceAgentSetupInstallError.claudeProbeProjectUnavailable }
+        workingDirectory = project
+      } catch AgentRuntimeError.invalidRequest("claude.probe_project_unavailable") {
+        throw ServiceAgentSetupInstallError.claudeProbeProjectUnavailable
+      }
+    }
+    return try ServiceAgentSetupLogin.command(
+      request: request, runtime: runtime, workingDirectory: workingDirectory)
+  }
+
+  package func claudeRegisteredNode(matching executable: String) async throws -> String? {
+    guard
+      let installation = try await registry.installations(providerID: .claudeCode).first(where: {
+        ServiceAgentSetupRuntime.matchesExecutable($0.executablePath, executable)
+      }),
+      let node = installation.artifacts.first(where: { $0.role == .nodeInterpreter })
+    else { return nil }
+    let current = try? ServiceAgentFileIdentity(capturing: node.path, role: node.role)
+    guard current?.canonicalPath == node.canonicalPath, current?.sha256 == node.identity.sha256
+    else {
+      throw ServiceAgentSetupError.unavailable(
+        "已登记的 Node 运行时已变更或不可访问，请重新登记 Claude Code 安装。")
+    }
+    return node.canonicalPath
   }
 
   func probeLogin(_ request: IPCAgentSetupRequest, runtime: ServiceAgentSetupRuntime) async throws
@@ -55,7 +90,7 @@ package struct ServiceAgentSetupService: Sendable {
       let distribution = request.qoderDistribution.flatMap(QoderDistribution.init(rawValue:))
     else { return nil }
     let existing = try await registry.installations(providerID: .qoder).first {
-      Self.matchesExecutable($0.executablePath, runtime.executablePath)
+      runtime.matchesExecutable($0.executablePath)
     }
     let installation =
       try existing?.agentInstallation()
@@ -77,7 +112,7 @@ package struct ServiceAgentSetupService: Sendable {
     -> ClaudeAuthenticationStatus
   {
     let existing = try await registry.installations(providerID: .claudeCode).first {
-      Self.matchesExecutable($0.executablePath, runtime.executablePath)
+      runtime.matchesExecutable($0.executablePath)
     }
     let installation =
       try existing?.agentInstallation()
@@ -162,7 +197,7 @@ package struct ServiceAgentSetupService: Sendable {
       environment: environment,
       discoveredExecutablePath: runtime.executablePath,
       qoderDistribution: request.qoderDistribution.flatMap(QoderDistribution.init(rawValue:)))
-    return try requests.filter { Self.matchesExecutable($0.executablePath, runtime.executablePath) }
+    return try requests.filter { runtime.matchesExecutable($0.executablePath) }
       .map { candidate in
         guard [.pi, .claudeCode].contains(providerID), let node = runtime.nodeExecutablePath
         else { return candidate }
@@ -172,11 +207,5 @@ package struct ServiceAgentSetupService: Sendable {
           securityProfileID: candidate.securityProfileID, enableOnSuccess: false,
           artifacts: [ServiceAgentInstallationArtifactRequest(role: .nodeInterpreter, path: node)])
       }
-  }
-
-  static func matchesExecutable(_ first: String, _ second: String) -> Bool {
-    let firstPath = URL(fileURLWithPath: first).resolvingSymlinksInPath().path
-    let secondPath = URL(fileURLWithPath: second).resolvingSymlinksInPath().path
-    return AgentPathSemantics.relativePath(firstPath, from: secondPath) == ""
   }
 }

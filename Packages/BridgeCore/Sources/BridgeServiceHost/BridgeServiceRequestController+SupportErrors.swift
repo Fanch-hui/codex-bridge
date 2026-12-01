@@ -174,6 +174,9 @@ extension BridgeServiceRequestController {
     if let error = error as? AgentRuntimeError {
       return mapAgentRuntimeError(error)
     }
+    if let diagnostic = error as? ClaudeLauncherDiagnostic {
+      return .init(code: diagnostic.code, message: diagnostic.localizedDescription)
+    }
     if let error = error as? AgentModelCatalogError {
       return .init(
         code: error.code, message: error.localizedDescription, retryable: error.retryable)

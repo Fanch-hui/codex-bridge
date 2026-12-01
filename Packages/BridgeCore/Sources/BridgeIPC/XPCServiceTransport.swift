@@ -15,7 +15,7 @@
     }
   }
 
-  final class XPCServiceTransport: ServiceRequestTransport, @unchecked Sendable {
+  final class XPCServiceTransport: IPCReadDeadlineTransport, @unchecked Sendable {
     private let connection: NSXPCConnection
     private let lock = NSLock()
     private var streamHandlerStore: (@Sendable (Data) -> Void)?
@@ -68,12 +68,19 @@
     }
 
     func perform(_ data: Data) async throws -> Data {
+      try await perform(data, readResponseTimeout: nil)
+    }
+
+    func perform(_ data: Data, readResponseTimeout: TimeInterval?) async throws -> Data {
       try await withCheckedThrowingContinuation { continuation in
-        let completion = XPCClientCompletion(continuation)
-        let timeout = Self.responseTimeout(for: data)
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
-          if completion.resume(throwing: BridgeServiceClientError.unavailable) {
-            self?.invalidate()
+        let completion = IPCResponseCompletion(continuation)
+        if let readResponseTimeout {
+          completion.scheduleTimeout(after: readResponseTimeout, throwing: ServiceResponseTimeout())
+        } else {
+          completion.scheduleTimeout(
+            after: Self.responseTimeout(for: data), throwing: BridgeServiceClientError.unavailable
+          ) {
+            [weak self] in self?.invalidate()
           }
         }
         guard
@@ -131,33 +138,4 @@
     }
   }
 
-  private final class XPCClientCompletion: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Data, any Error>?
-
-    init(_ continuation: CheckedContinuation<Data, any Error>) {
-      self.continuation = continuation
-    }
-
-    func resume(returning data: Data) {
-      _ = resolve { $0.resume(returning: data) }
-    }
-
-    @discardableResult
-    func resume(throwing error: any Error) -> Bool {
-      resolve { $0.resume(throwing: error) }
-    }
-
-    private func resolve(
-      _ body: (CheckedContinuation<Data, any Error>) -> Void
-    ) -> Bool {
-      lock.lock()
-      let continuation = continuation
-      self.continuation = nil
-      lock.unlock()
-      guard let continuation else { return false }
-      body(continuation)
-      return true
-    }
-  }
 #endif

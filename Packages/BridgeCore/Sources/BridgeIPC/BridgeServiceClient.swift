@@ -74,7 +74,14 @@ public actor BridgeServiceClient {
     {
       return try await performModelRead(data, requestID: requestID)
     }
-    let response = try await perform(data)
+    let response: Data
+    if let timeout = operation.workbenchReadResponseTimeout,
+      let timedTransport = transport as? any IPCReadDeadlineTransport
+    {
+      response = try await timedTransport.perform(data, readResponseTimeout: timeout)
+    } else {
+      response = try await perform(data)
+    }
     return try BridgeServiceIPCCodec.decodeResponse(
       Response.self,
       data: response,

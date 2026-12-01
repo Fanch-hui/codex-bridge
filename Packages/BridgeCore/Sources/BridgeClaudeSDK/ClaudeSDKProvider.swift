@@ -108,7 +108,10 @@ public struct ClaudeSDKProvider: AgentProvider, AgentInstallationArtifactProvidi
       return result
     } catch {
       guard await client.shutdown() else { throw ClaudeProcessStillRunning() }
-      throw error
+      if case ACPError.remote(-32000, "cli_version_unavailable") = error {
+        throw AgentRuntimeError.invalidRequest("claude.cli_version_unavailable")
+      }
+      throw Self.diagnosticError(error)
     }
   }
 
@@ -214,7 +217,7 @@ public struct ClaudeSDKProvider: AgentProvider, AgentInstallationArtifactProvidi
           resolveUserInput: { try await execution.resolveUserInput($0, response: $1) }))
     } catch {
       guard await client.shutdown() else { throw ClaudeProcessStillRunning() }
-      throw error
+      throw Self.diagnosticError(error)
     }
   }
 
@@ -233,6 +236,13 @@ public struct ClaudeSDKProvider: AgentProvider, AgentInstallationArtifactProvidi
     }
   }
 
+  private static func diagnosticError(_ error: any Error) -> any Error {
+    guard case ACPError.remote(-32000, let message) = error,
+      let diagnostic = ClaudeLauncherDiagnostic(rawValue: message)
+    else { return error }
+    return diagnostic
+  }
+
   private static func failureDescription(_ error: any Error) -> String {
     if error is ClaudeProcessStillRunning {
       return "Claude Code 后台进程尚未确认退出，请检查进程状态后重新连接。"
@@ -240,8 +250,14 @@ public struct ClaudeSDKProvider: AgentProvider, AgentInstallationArtifactProvidi
     if case AgentRuntimeError.invalidRequest("claude.probe_project_unavailable") = error {
       return "Claude Code 检查项目不可用，请在登记已有安装时重新选择项目。"
     }
+    if case AgentRuntimeError.invalidRequest("claude.cli_version_unavailable") = error {
+      return "Claude Code 未通过版本检查。请核对 CLI 路径以及启动器是否允许在检查项目中运行。"
+    }
     if case AgentRuntimeError.invalidRequest("claude.authentication_required") = error {
       return "Claude Code 尚未登录，请使用官方 CLI 登录后重新连接。"
+    }
+    if let diagnostic = error as? ClaudeLauncherDiagnostic {
+      return diagnostic.localizedDescription
     }
     if case AgentRuntimeError.invalidRequest(let field) = error {
       return "Claude Code 配置不可用：\(field)"

@@ -38,6 +38,7 @@
         nativePermissionPolicy: agentDefaults?.nativePermissionPolicy,
         workbenchEnabled: settings.workbenchEnabled,
         workbenchSettingsLoaded: settings.workbenchSettingsLoaded,
+        workbenchSettingsError: settings.workbenchSettingsError,
         canChangeWorkbench: settings.canChangeWorkbench,
         isChangingWorkbench: settings.isChangingWorkbench,
         keepServiceRunningAfterExit: settings.keepServiceRunningAfterExit,

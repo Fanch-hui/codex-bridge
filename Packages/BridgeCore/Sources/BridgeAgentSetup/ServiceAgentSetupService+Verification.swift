@@ -11,7 +11,7 @@ extension ServiceAgentSetupService {
   ) async throws -> ServiceAgentSetupVerification {
     let providerID = AgentProviderID(rawValue: request.providerID)
     let previous = try await registry.installations(providerID: providerID).first {
-      Self.matchesExecutable($0.executablePath, runtime.executablePath)
+      runtime.matchesExecutable($0.executablePath)
     }
     do {
       try Task.checkCancellation()
@@ -70,7 +70,7 @@ extension ServiceAgentSetupService {
       await bindings.remove(runtime.executablePath)
       if previous?.isSelectable != true,
         let record = try? await registry.installations(providerID: providerID).first(where: {
-          Self.matchesExecutable($0.executablePath, runtime.executablePath)
+          runtime.matchesExecutable($0.executablePath)
         })
       {
         _ = try? await registry.setEnabled(false, installationID: record.id)

@@ -89,6 +89,14 @@ extension BridgeServiceRequestController {
         code: "agent_model_unavailable", message: "Agent 模型不可用：" + safeAgentReason(reason))
     case .capabilityUnavailable:
       return .init(code: "agent_capability_unavailable", message: "Agent 不支持此操作。")
+    case .invalidRequest("claude.probe_project_unavailable"):
+      return .init(
+        code: "claude_probe_project_unavailable",
+        message: "Claude Code 检查项目不可用，请在登记已有安装时重新选择项目。")
+    case .invalidRequest("claude.cli_version_unavailable"):
+      return .init(
+        code: "claude_cli_version_unavailable",
+        message: "Claude Code 版本检查失败，请确认 CLI 可用且允许在请求的项目中运行。")
     case .invalidRequest(let reason):
       return .init(code: "invalid_request", message: "Agent 请求无效：" + safeAgentReason(reason))
     case .approvalUnavailable(let reason):

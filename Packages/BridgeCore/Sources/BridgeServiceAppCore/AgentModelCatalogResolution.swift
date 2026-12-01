@@ -12,6 +12,11 @@ public struct AgentModelCatalogResolution {
 }
 
 public enum AgentModelCatalogResolver {
+  /// Claude installation checks resolve their registered probe project in the service.
+  public static func usesWorkbenchProject(providerID: String) -> Bool {
+    providerID != AgentProviderID.claudeCode.rawValue
+  }
+
   public static func modelForSelection(
     modelID: String?, models: [IPCAgentModelSummary]
   ) -> IPCAgentModelSummary? {

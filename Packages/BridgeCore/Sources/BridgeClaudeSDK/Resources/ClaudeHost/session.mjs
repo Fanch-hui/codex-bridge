@@ -1,7 +1,7 @@
 import { MessageInput, TurnQueue } from './input.mjs';
 import { validateConfiguration } from './configuration.mjs';
 import { createPolicy } from './policy.mjs';
-import { MessageProjection } from './events.mjs';
+import { clipResultSummary, MessageProjection } from './events.mjs';
 import { ClaudeProcesses } from './process.mjs';
 import { catalog, inspectCLI, loadSDK, sdkVersion, supportsLiteralPrompts } from './sdk.mjs';
 import { deadline, HostError, identifier, requireValue, samePath, absolute, uuid } from './validation.mjs';
@@ -84,6 +84,10 @@ export class ClaudeSession {
         queryMethods: ['interrupt', 'close', 'supportedModels'].filter(name => typeof this.query[name] === 'function') };
     } catch (error) {
       await this.close();
+      if (!(error instanceof HostError) || error.code === 'session_open_failed') {
+        const code = this.openFailure ?? await this.closing ?? this.openRetryError;
+        if (code) throw new HostError(code);
+      }
       throw error;
     }
   }
@@ -129,7 +133,7 @@ export class ClaudeSession {
       tools: this.policy.tools, mcpServers: this.workspaceServer
         ? { bridge_workspace: this.workspaceServer } : config.mcpServers, strictMcpConfig: true,
       permissionMode: config.mode === 'read-only' ? 'plan' : 'default',
-      spawnClaudeCodeProcess: options => this.processes.spawn(options),
+      spawnClaudeCodeProcess: options => this.processes.spawn(options, config.cliPath),
       hooks: {
         PreToolUse: [{ onFailure: 'block', ...(this.admission ? { timeout: hookTimeoutSeconds } : {}),
           hooks: [(input, id, options) => this.preTool(input, id, options)] }],
@@ -174,7 +178,8 @@ export class ClaudeSession {
 
   beginNext() {
     const item = this.queue.take(); if (!item) return;
-    this.phase = 'running'; this.turnError = null;
+    this.phase = 'running'; this.assistantError = null; this.retryError = null;
+    this.projection.resetTurnResult();
     this.input.send({ type: 'user', uuid: item.id, session_id: this.config.sessionID,
       parent_tool_use_id: null, client_composed: true, priority: 'later', message: { role: 'user', content: [
         { type: 'text', text: item.text }, ...item.images.map(image => ({ type: 'image', source: {
@@ -193,11 +198,15 @@ export class ClaudeSession {
         if (['assistant', 'stream_event'].includes(message.type) && this.queue.current
           && !this.resultMatchesCurrent(message)) continue;
         if (message.type === 'assistant' && message.error !== undefined) {
-          this.turnError = nativeErrorCode(message.error);
+          if (message.parent_tool_use_id == null) {
+            this.assistantError = nativeErrorCode(message.error);
+            this.projection.resetTurnResult();
+          }
           continue;
         }
-        if (message.type === 'system' && message.subtype === 'api_retry') {
-          this.turnError = nativeErrorCode(message.error) ?? statusErrorCode(message.error_status) ?? this.turnError;
+        if (message.type === 'system' && message.subtype === 'api_retry' && message.parent_tool_use_id == null) {
+          this.retryError = nativeErrorCode(message.error) ?? statusErrorCode(message.error_status) ?? this.retryError;
+          this.projection.resetTurnResult();
         }
         if (message.type === 'system' && message.subtype === 'init') {
           requireValue(samePath(absolute(message.cwd), this.config.cwd), 'native_workspace_mismatch');
@@ -221,16 +230,21 @@ export class ClaudeSession {
         await this.projection.message(message);
         if (message.type === 'result') await this.result(message);
       }
-      if (!['closing', 'closed'].includes(this.phase)) await this.fail('unexpected_stream_end');
+      if (!['closing', 'closed'].includes(this.phase)) await this.fail(null, 'unexpected_stream_end');
     } catch (error) {
       if (!['closing', 'closed'].includes(this.phase)) await this.fail(
-        error instanceof HostError ? error.code : 'sdk_execution_failed');
+        error instanceof HostError ? error.code : null, 'sdk_execution_failed');
     }
   }
 
   async result(value) {
-    if (value.origin?.kind === 'task-notification') return;
+    if (value.origin?.kind === 'task-notification' || value.parent_tool_use_id != null) return;
     if (this.queue.current && !this.resultMatchesCurrent(value)) return;
+    const failed = value.subtype !== 'success' || value.is_error;
+    if (this.phase === 'opening' && failed) {
+      this.openFailure = resultErrorCode(value, this.assistantError);
+      this.openRetryError = this.retryError;
+    }
     if (this.phase === 'stopping') {
       this.queue.finish();
       if (this.resultWaiter) { this.resultWaiter(); this.resultWaiter = null; }
@@ -239,13 +253,14 @@ export class ClaudeSession {
     if (this.phase !== 'running') return;
     this.queue.finish();
     await this.admission?.releaseAll(); // No tool is in flight between turns.
-    if (value.subtype !== 'success' || value.is_error) {
-      await this.fail(resultErrorCode(value, this.turnError)); return;
+    if (failed) {
+      await this.fail(resultErrorCode(value, this.assistantError), this.retryError ?? 'execution_failed'); return;
     }
     requireValue(this.projection.mainTools.length === 0, 'unfinished_tools');
-    const summary = typeof value.result === 'string' ? value.result : '';
+    let summary = typeof value.result === 'string' ? value.result : '';
+    if (!summary.trim() && value.is_error === false) summary = this.projection.completedMainText;
     requireValue(summary.trim().length > 0, 'empty_result');
-    this.mainResult = { summary: summary.slice(0, 16000), stopReason: 'success' };
+    this.mainResult = { summary: clipResultSummary(summary), stopReason: 'success' };
     if (this.queue.pending.length > 0) { this.beginNext(); return; }
     requireValue(this.queue.empty, 'unfinished_input');
     this.phase = 'closing';
@@ -308,12 +323,18 @@ export class ClaudeSession {
     } catch (error) { await this.fail('interrupt_not_confirmed'); throw error; }
   }
 
-  async fail(code) {
+  async fail(code, fallback) {
     if (this.phase === 'closed') return;
+    const opening = this.phase === 'opening';
     this.phase = 'closing';
-    try { await this.closeResources(); }
+    if (opening) code ??= this.openFailure;
+    try {
+      const launcherCode = await this.closeResources();
+      code ??= launcherCode ?? (opening ? this.openRetryError : null);
+    }
     catch (error) { code = error instanceof HostError ? error.code : 'cleanup_failed'; }
-    this.publish({ kind: 'failed', code }); this.phase = 'closed';
+    if (opening) this.openFailure = code;
+    this.publish({ kind: 'failed', code: code ?? fallback }); this.phase = 'closed';
   }
 
   async closeResources() {
@@ -322,12 +343,14 @@ export class ClaudeSession {
       let failure;
       try { this.query?.close(); } catch (error) { failure = error; }
       try { this.warm?.close(); } catch (error) { failure ??= error; }
-      try { await this.processes.close(); } catch (error) { failure ??= error; }
+      let launcherCode;
+      try { launcherCode = await this.processes.close(); } catch (error) { failure ??= error; }
       // Leases stay held while an owned process may still be writing.
       if (!failure) try { await this.admission?.releaseAll(); } catch (error) { failure = error; }
       try { await this.workspaceServer?.instance.close(); } catch (error) { failure ??= error; }
       this.projection.cancelTools(); this.policy?.close();
       if (failure) throw failure;
+      return launcherCode;
     })();
     return this.closing;
   }
@@ -353,7 +376,7 @@ function statusErrorCode(value) {
   return null;
 }
 
-function resultErrorCode(value, observed) {
+function resultErrorCode(value, assistantError) {
   const startup = {
     gateway_signin_required: 'authentication_required', gateway_access_denied: 'permission_denied',
     cli_version_too_old: 'cli_incompatible', session_held_by_background: 'session_busy',
@@ -371,5 +394,5 @@ function resultErrorCode(value, observed) {
   const terminalCode = lookup(terminal, value.terminal_reason);
   return lookup(startup, value.startup_failure_reason) ?? statusErrorCode(value.api_error_status)
     ?? (value.terminal_reason === 'api_error' ? undefined : terminalCode)
-    ?? lookup(subtype, value.subtype) ?? observed ?? terminalCode ?? 'execution_failed';
+    ?? lookup(subtype, value.subtype) ?? assistantError ?? terminalCode;
 }

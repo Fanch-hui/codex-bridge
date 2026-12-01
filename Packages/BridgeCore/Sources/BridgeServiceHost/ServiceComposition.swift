@@ -385,14 +385,19 @@ public actor ServiceComposition {
     self.agentMCP = agentMCP
     self.agentRegistry = agentRegistry
     self.agentDiscoveryCatalog = agentDiscoveryCatalog
+    let setupService = ServiceAgentSetupService(
+      paths: paths, registry: agentRegistry, settings: settings, projects: projects,
+      application: application, discovery: agentDiscoveryCatalog,
+      bindings: setupRuntimeBindings, tasks: tasks)
     self.agentSetup = ServiceAgentSetupCoordinator(
       defaultRoot: paths.rootURL.appendingPathComponent("AgentTools", isDirectory: true),
       cacheURL: paths.agentStateURL.appendingPathComponent("agent-setup.json"),
-      dependencies: ServiceAgentSetupService(
-        paths: paths, registry: agentRegistry, settings: settings, projects: projects,
-        application: application, discovery: agentDiscoveryCatalog,
-        bindings: setupRuntimeBindings, tasks: tasks
-      ).dependencies())
+      installer: ServiceAgentSetupInstaller(
+        claudeProbeDirectory: {
+          try await ServiceClaudeAssembly.probeDirectory(projects: projects, settings: settings)
+        },
+        claudeRegisteredNode: { try await setupService.claudeRegisteredNode(matching: $0) }),
+      dependencies: setupService.dependencies())
     self.execution = execution
     self.coordinator = coordinator
     self.catalog = catalog

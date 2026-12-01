@@ -3,6 +3,33 @@ import BridgeIPC
 import Foundation
 
 extension ServiceAgentSetupCoordinator {
+  func snapshotForDisplay(_ id: String) async -> IPCAgentSetupState? {
+    guard let operation = operations[id] else { return nil }
+    guard operation.request.providerID == AgentProviderID.claudeCode.rawValue,
+      operation.snapshot.state == "needs_user_action", operation.snapshot.userAction == "login",
+      let runtime = operation.runtime
+    else { return operation.snapshot }
+
+    // The desktop reads this snapshot before opening the terminal. Revalidate the project
+    // even for operations restored from a previous service process.
+    let command: IPCAgentSetupLoginCommand?
+    let failure: String?
+    do {
+      command = try await dependencies.login(operation.request, runtime)
+      failure = nil
+    } catch {
+      command = nil
+      failure = error.localizedDescription
+    }
+    guard var current = operations[id]?.snapshot else { return nil }
+    guard current.state == "needs_user_action", current.userAction == "login" else {
+      return current
+    }
+    current.loginCommand = command
+    if let failure { current.message = failure }
+    return current
+  }
+
   package func probeLogin(_ id: String) throws -> IPCAgentSetupState {
     guard !stopped, let operation = operations[id] else {
       throw ServiceAgentSetupError.operationNotFound
@@ -62,13 +89,16 @@ extension ServiceAgentSetupCoordinator {
           ?? defaultRoot,
         existingExecutable: existing,
         report: { message in await self.update(id, message: message) })
+      let loginCommand =
+        request.providerID == AgentProviderID.claudeCode.rawValue
+        ? nil : try await dependencies.login(request, runtime)
       try Task.checkCancellation()
       guard var current = operations[id], current.snapshot.isRunning else { return }
       current.runtime = runtime
       current.snapshot.executablePath = runtime.executablePath
       current.snapshot.installationDirectory = runtime.installationDirectory
       current.snapshot.version = runtime.version
-      current.snapshot.loginCommand = try dependencies.login(request, runtime)
+      current.snapshot.loginCommand = loginCommand
       operations[id] = current
       update(id, state: "configuring", message: "正在准备 Agent 配置…")
       try await dependencies.configure(request, runtime)

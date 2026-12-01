@@ -133,6 +133,7 @@
     var modelOptions: [BridgeDesktopModelOption] = []
     var workbenchEnabled: Bool = true
     var workbenchSettingsLoaded: Bool = false
+    var workbenchSettingsError: String? = nil
     var canChangeWorkbench: Bool = false
     var isChangingWorkbench: Bool = false
     var keepServiceRunningAfterExit: Bool = true

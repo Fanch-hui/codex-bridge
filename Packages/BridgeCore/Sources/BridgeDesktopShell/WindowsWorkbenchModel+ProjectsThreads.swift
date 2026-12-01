@@ -5,6 +5,34 @@
   import BridgeServiceAppCore
 
   extension WindowsWorkbenchModel {
+    func refreshWorkbenchProjects() async {
+      let generation = connectionGeneration
+      guard connectionState == .connected, !isShuttingDown,
+        readingProjectsGeneration != generation
+      else { return }
+      readingProjectsGeneration = generation
+      defer { if readingProjectsGeneration == generation { readingProjectsGeneration = nil } }
+      let result: Result<IPCProjectListResponse, any Error>
+      do {
+        let snapshot = try await client.projectList()
+        result = .success(snapshot)
+      } catch {
+        result = .failure(error)
+      }
+      guard generation == connectionGeneration, !isShuttingDown else { return }
+      switch result {
+      case .success(let snapshot):
+        if projects != snapshot.projects { projects = snapshot.projects }
+        defaultProjectID = snapshot.defaultProjectID
+        projectLoadError = nil
+        reconcileProjectContext()
+      case .failure(let error):
+        projectLoadError = "项目查询失败：\(BridgeServiceErrorMessage.message(error))"
+      }
+      onProjectList?(result)
+      publishDisplay()
+    }
+
     func selectDefaultTaskIfNeeded() {
       guard selectedTaskID == nil, selectedThreadID == nil else { return }
       let contextSessions =

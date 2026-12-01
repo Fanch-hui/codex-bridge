@@ -43,6 +43,7 @@ extension BridgeDesktopUIStateBuilder {
       nativePermissionPolicy: nativePermissionPolicy(from: model),
       workbenchEnabled: model.workbenchSettingsController.state.enabled ?? true,
       workbenchSettingsLoaded: model.workbenchSettingsController.state.enabled != nil,
+      workbenchSettingsError: model.workbenchSettingsController.state.errorMessage,
       canChangeWorkbench: model.connectionState == .connected
         && model.workbenchSettingsController.state.enabled != nil
         && !model.workbenchSettingsController.state.isChanging,

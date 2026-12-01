@@ -37,7 +37,8 @@ extension BridgeServiceAppModel {
       ? ["native-desktop", desktop?.profileID ?? ""].joined(separator: "|") : nil
     return AgentModelCatalogScope(
       installationID: installationID,
-      projectID: projectID, runtimeKey: runtimeKey)
+      projectID: AgentModelCatalogResolver.usesWorkbenchProject(providerID: providerID)
+        ? projectID : nil, runtimeKey: runtimeKey)
   }
 
   func updateAgentModelScope(_ scope: AgentModelCatalogScope, providerID: String) {

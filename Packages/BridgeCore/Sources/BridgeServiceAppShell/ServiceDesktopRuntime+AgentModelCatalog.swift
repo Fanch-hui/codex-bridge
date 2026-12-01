@@ -18,17 +18,15 @@ extension BridgeServiceAppModel {
       return nil
     }
 
-    updateAgentModelScope(
-      agentModelScope(
-        installationID: installationID, projectID: selectedProjectID, providerID: providerID),
-      providerID: providerID)
+    let scope = agentModelScope(
+      installationID: installationID, projectID: selectedProjectID, providerID: providerID)
+    updateAgentModelScope(scope, providerID: providerID)
     incrementAgentModelCatalogGeneration(for: providerID)
     let catalogGeneration = agentModelCatalogGeneration(for: providerID)
     incrementAgentModelRefreshGeneration(for: providerID)
     let refreshGeneration = agentModelRefreshGeneration(for: providerID)
     incrementAgentModelDefaultLoadGeneration(for: providerID)
     let previousMutation = agentModelDefaultMutationTasks[providerID]
-    let projectID = selectedProjectID
     setAgentModelsHydrating(false, providerID: providerID)
     setAgentModelsRefreshing(
       forceRefresh || agentModelOptions(for: providerID).isEmpty, providerID: providerID)
@@ -39,7 +37,7 @@ extension BridgeServiceAppModel {
       await self.performAgentModelCatalogRefresh(
         installationID: installationID,
         providerID: providerID,
-        projectID: projectID,
+        scope: scope,
         catalogGeneration: catalogGeneration,
         refreshGeneration: refreshGeneration,
         previousMutation: previousMutation,
@@ -51,7 +49,7 @@ extension BridgeServiceAppModel {
   private func performAgentModelCatalogRefresh(
     installationID: String,
     providerID: String,
-    projectID: String?,
+    scope: AgentModelCatalogScope,
     catalogGeneration: UInt64,
     refreshGeneration: UInt64,
     previousMutation: Task<Void, Never>?,
@@ -74,13 +72,13 @@ extension BridgeServiceAppModel {
       guard !Task.isCancelled,
         catalogGeneration == agentModelCatalogGeneration(for: providerID),
         refreshGeneration == agentModelRefreshGeneration(for: providerID),
-        selectedProjectID == projectID,
+        agentModelCatalogScopes[providerID] == scope,
         defaultRevision == agentModelDefaultRevision(for: providerID)
       else { return }
       applyAgentModelDefault(persistedDefault, providerID: providerID)
       let rawResponse = try await client.agentModels(
         installationID: installationID,
-        projectID: projectID,
+        projectID: scope.projectID,
         modelID: nil,
         useStoredDefault: false,
         forceRefresh: forceRefresh
@@ -88,14 +86,14 @@ extension BridgeServiceAppModel {
       guard !Task.isCancelled,
         catalogGeneration == agentModelCatalogGeneration(for: providerID),
         refreshGeneration == agentModelRefreshGeneration(for: providerID),
-        selectedProjectID == projectID,
+        agentModelCatalogScopes[providerID] == scope,
         defaultRevision == agentModelDefaultRevision(for: providerID)
       else { return }
 
       let resolution = try await resolveAgentModelCatalog(
         client: client,
         installationID: installationID,
-        projectID: projectID,
+        projectID: scope.projectID,
         providerID: providerID,
         persistedDefault: persistedDefault,
         catalogResponse: rawResponse
@@ -103,10 +101,7 @@ extension BridgeServiceAppModel {
 
       guard catalogGeneration == agentModelCatalogGeneration(for: providerID),
         refreshGeneration == agentModelRefreshGeneration(for: providerID),
-        agentModelCatalogScopes[providerID]
-          == agentModelScope(
-            installationID: installationID, projectID: projectID, providerID: providerID),
-        selectedProjectID == projectID
+        agentModelCatalogScopes[providerID] == scope
       else { return }
       let correctedDefault = try await correctAgentModelDefaultIfNeeded(
         resolution: resolution,
@@ -120,7 +115,7 @@ extension BridgeServiceAppModel {
       guard !Task.isCancelled,
         catalogGeneration == agentModelCatalogGeneration(for: providerID),
         refreshGeneration == agentModelRefreshGeneration(for: providerID),
-        selectedProjectID == projectID,
+        agentModelCatalogScopes[providerID] == scope,
         defaultRevision == agentModelDefaultRevision(for: providerID)
       else { return }
       applyAgentModelCatalogRefresh(

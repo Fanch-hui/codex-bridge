@@ -75,7 +75,6 @@ public final class MessageCenterController {
   private var refreshTask: Task<Void, Never>?
   private var submissionTask: Task<Void, Never>?
   private var attachmentTasks: [UUID: Task<URL, any Error>] = [:]
-  private var activeAttachmentIDs: Set<String> = []
   private var timerTask: Task<Void, Never>?
   private var started = false
   private var foregroundVisible = true
@@ -164,91 +163,117 @@ public final class MessageCenterController {
   }
 
   public func refresh() {
-    guard refreshTask == nil, storage != nil else { return }
+    guard refreshTask == nil, let storage else { return }
     state.isRefreshing = true
     state.error = nil
-    let entries = saved.feedbacks
     refreshTask = Task { [weak self] in
       guard let self else { return }
-      var encounteredError = false
-      var networkUnavailable = false
+      defer {
+        if !Task.isCancelled {
+          state.isRefreshing = false
+          refreshTask = nil
+        }
+      }
       do {
-        var notices: [MessageCenterNoticeRecord] = []
-        var ids: Set<String> = []
-        var cursors: Set<String> = []
-        var cursor: String?
-        for _ in 0..<10 {
-          let page = try await client.notices(platform: platform, version: version, cursor: cursor)
-          try Task.checkCancellation()
-          for notice in page.notices where ids.insert(notice.id).inserted { notices.append(notice) }
-          cursor = page.nextCursor
-          guard let next = cursor else { break }
-          guard cursors.insert(next).inserted else {
-            throw MessageCenterClientError.invalidResponse
-          }
-        }
-        saved.notices = notices
-        nextNoticeCursor = cursor
-        state.hasMoreNotices = cursor != nil
+        try await refresh(from: storage.load())
       } catch {
-        if Task.isCancelled { return }
-        encounteredError = true
-        if let networkError = error as? URLError {
-          networkUnavailable = [
-            .notConnectedToInternet, .timedOut, .cannotConnectToHost, .cannotFindHost,
-            .networkConnectionLost, .dnsLookupFailed, .secureConnectionFailed,
-          ].contains(networkError.code)
-        }
+        if !Task.isCancelled { reportStorageFailure() }
       }
-      if !networkUnavailable {
-        let client = self.client
-        let secrets = self.secrets
-        for start in stride(from: 0, to: entries.count, by: 3) {
-          if Task.isCancelled { return }
-          let batch = entries[start..<min(start + 3, entries.count)]
-          let results = await withTaskGroup(of: (String, MessageCenterFeedbackRecord?).self) {
-            group in
-            for entry in batch {
-              group.addTask {
-                do {
-                  let token = try await Self.loadToken(entry.secretReference, secrets: secrets)
-                  let feedback = try await client.feedback(id: entry.feedback.id, token: token)
-                  guard feedback.id == entry.feedback.id else { return (entry.feedback.id, nil) }
-                  return (entry.feedback.id, feedback)
-                } catch {
-                  return (entry.feedback.id, nil)
-                }
-              }
-            }
-            var values: [(String, MessageCenterFeedbackRecord?)] = []
-            for await value in group { values.append(value) }
-            return values
-          }
-          for (id, feedback) in results {
-            guard let feedback else {
-              encounteredError = true
-              continue
-            }
-            if let index = saved.feedbacks.firstIndex(where: { $0.feedback.id == id }),
-              saved.feedbacks[index].feedback.updatedAt <= feedback.updatedAt
-            {
-              saved.feedbacks[index].feedback = feedback
-            }
-          }
-        }
-      }
-      if Task.isCancelled { return }
-      lastRefresh = Date()
-      let persisted = persist()
-      rebuildPresentation()
-      if persisted { state.error = encounteredError ? "部分消息暂时无法刷新，请稍后重试。" : nil }
-      state.isRefreshing = false
-      refreshTask = nil
     }
+  }
+
+  private func refresh(from baseline: MessageCenterSavedState) async throws {
+    var notices: (records: [MessageCenterNoticeRecord], cursor: String?)?
+    var networkUnavailable = false
+    do {
+      notices = try await fetchNotices()
+    } catch {
+      try Task.checkCancellation()
+      if let networkError = error as? URLError {
+        networkUnavailable = [
+          .notConnectedToInternet, .timedOut, .cannotConnectToHost, .cannotFindHost,
+          .networkConnectionLost, .dnsLookupFailed, .secureConnectionFailed,
+        ].contains(networkError.code)
+      }
+    }
+    let feedbacks = networkUnavailable ? [] : try await fetchFeedbacks(baseline.feedbacks)
+    try Task.checkCancellation()
+    var appliedNotices = false
+    try updateSaved { latest in
+      if let notices, latest.notices == baseline.notices {
+        latest.notices = notices.records
+        appliedNotices = true
+      }
+      for (previous, fetched) in feedbacks {
+        guard let fetched,
+          let index = latest.feedbacks.firstIndex(where: { $0.feedback.id == fetched.id })
+        else { continue }
+        let current = latest.feedbacks[index].feedback
+        if current.updatedAt < fetched.updatedAt
+          || (current == previous && current.updatedAt == fetched.updatedAt)
+        {
+          latest.feedbacks[index].feedback = fetched
+        }
+      }
+    }
+    if appliedNotices { setNoticeCursor(notices?.cursor) }
+    lastRefresh = Date()
+    let failed = notices == nil || feedbacks.contains { $0.fetched == nil }
+    state.error = failed ? "部分消息暂时无法刷新，请稍后重试。" : nil
+  }
+
+  private func fetchNotices() async throws -> (
+    records: [MessageCenterNoticeRecord], cursor: String?
+  ) {
+    var records: [MessageCenterNoticeRecord] = []
+    var ids: Set<String> = []
+    var cursors: Set<String> = []
+    var cursor: String?
+    for _ in 0..<10 {
+      let page = try await client.notices(platform: platform, version: version, cursor: cursor)
+      try Task.checkCancellation()
+      for notice in page.notices where ids.insert(notice.id).inserted { records.append(notice) }
+      cursor = page.nextCursor
+      guard let next = cursor else { break }
+      guard cursors.insert(next).inserted else { throw MessageCenterClientError.invalidResponse }
+    }
+    return (records, cursor)
+  }
+
+  private typealias FeedbackRefresh = (
+    previous: MessageCenterFeedbackRecord, fetched: MessageCenterFeedbackRecord?
+  )
+
+  private func fetchFeedbacks(_ entries: [MessageCenterSavedFeedback]) async throws
+    -> [FeedbackRefresh]
+  {
+    let client = self.client
+    let secrets = self.secrets
+    var results: [FeedbackRefresh] = []
+    for start in stride(from: 0, to: entries.count, by: 3) {
+      try Task.checkCancellation()
+      let batch = entries[start..<min(start + 3, entries.count)]
+      await withTaskGroup(of: FeedbackRefresh.self) { group in
+        for entry in batch {
+          group.addTask {
+            do {
+              let token = try await Self.loadToken(entry.secretReference, secrets: secrets)
+              let feedback = try await client.feedback(id: entry.feedback.id, token: token)
+              return (entry.feedback, feedback.id == entry.feedback.id ? feedback : nil)
+            } catch {
+              return (entry.feedback, nil)
+            }
+          }
+        }
+        for await value in group { results.append(value) }
+      }
+    }
+    return results
   }
 
   public func loadMoreNotices() {
     guard refreshTask == nil, let cursor = nextNoticeCursor, storage != nil else { return }
+    let baseline = saved.notices
     state.isRefreshing = true
     state.error = nil
     refreshTask = Task { [weak self] in
@@ -257,19 +282,17 @@ public final class MessageCenterController {
         let page = try await client.notices(platform: platform, version: version, cursor: cursor)
         try Task.checkCancellation()
         guard page.nextCursor != cursor else { throw MessageCenterClientError.invalidResponse }
-        let previous = saved
-        var ids = Set(saved.notices.map(\.id))
-        for notice in page.notices where ids.insert(notice.id).inserted {
-          saved.notices.append(notice)
+        var applied = false
+        try updateSaved { latest in
+          guard latest.notices == baseline else { return }
+          var ids = Set(latest.notices.map(\.id))
+          for notice in page.notices where ids.insert(notice.id).inserted {
+            latest.notices.append(notice)
+          }
+          if latest.notices.count > 500 { latest.notices.removeFirst(latest.notices.count - 500) }
+          applied = true
         }
-        if saved.notices.count > 500 { saved.notices.removeFirst(saved.notices.count - 500) }
-        guard persist() else {
-          saved = previous
-          throw MessageCenterStorageError.storageUnavailable
-        }
-        nextNoticeCursor = page.nextCursor
-        state.hasMoreNotices = page.nextCursor != nil
-        rebuildPresentation()
+        if applied { setNoticeCursor(page.nextCursor) }
       } catch {
         if Task.isCancelled { return }
         state.error = error.localizedDescription
@@ -281,25 +304,34 @@ public final class MessageCenterController {
 
   public func markRead(kind: String, id: String) {
     if kind == "notice", let notice = saved.notices.first(where: { $0.id == id }) {
-      saved.readNotices[id] = notice.revision
+      markRead(notices: [notice], feedbacks: [])
     } else if kind == "feedback",
       let feedback = saved.feedbacks.first(where: { $0.feedback.id == id })
     {
-      saved.readMessages.formUnion(
-        feedback.feedback.messages.filter { $0.author == "admin" }.map(\.id))
-    } else {
-      return
+      markRead(notices: [], feedbacks: [feedback])
     }
-    if persist() { rebuildPresentation() }
   }
 
   public func markAllRead() {
-    for notice in saved.notices { saved.readNotices[notice.id] = notice.revision }
-    for feedback in saved.feedbacks {
-      saved.readMessages.formUnion(
-        feedback.feedback.messages.filter { $0.author == "admin" }.map(\.id))
+    markRead(notices: saved.notices, feedbacks: saved.feedbacks)
+  }
+
+  private func markRead(
+    notices: [MessageCenterNoticeRecord], feedbacks: [MessageCenterSavedFeedback]
+  ) {
+    do {
+      try updateSaved { latest in
+        for notice in notices {
+          latest.readNotices[notice.id] = max(latest.readNotices[notice.id] ?? 0, notice.revision)
+        }
+        for feedback in feedbacks {
+          latest.readMessages.formUnion(
+            feedback.feedback.messages.lazy.filter { $0.author == "admin" }.map(\.id))
+        }
+      }
+    } catch {
+      reportStorageFailure()
     }
-    if persist() { rebuildPresentation() }
   }
 
   public func submitFeedback(category: String, body: String) {
@@ -319,47 +351,51 @@ public final class MessageCenterController {
       state.submissionError = MessageCenterStorageError.storageUnavailable.localizedDescription
       return
     }
-    if let feedbackID, !saved.feedbacks.contains(where: { $0.feedback.id == feedbackID }) { return }
-    let existing = saved.draftAttachments.filter { $0.feedbackID == feedbackID }
     guard !paths.isEmpty else { return }
-    guard existing.count + paths.count <= 3 else {
+    guard paths.count <= 3 else {
       state.submissionError = MessageCenterStorageError.attachmentLimit.localizedDescription
       return
     }
     var added: [MessageCenterDraftAttachment] = []
     do {
       for path in paths { added.append(try storage.addDraft(path: path, feedbackID: feedbackID)) }
-      guard (existing + added).reduce(0, { $0 + $1.size }) <= 10 * 1_024 * 1_024 else {
-        throw MessageCenterStorageError.attachmentLimit
+      try updateSaved { latest in
+        if let feedbackID, !latest.feedbacks.contains(where: { $0.feedback.id == feedbackID }) {
+          throw MessageCenterStorageError.missingFeedback
+        }
+        let existing = latest.draftAttachments.filter { $0.feedbackID == feedbackID }
+        let attachments = existing + added
+        guard attachments.count <= 3, attachments.reduce(0, { $0 + $1.size }) <= 10 * 1_024 * 1_024
+        else { throw MessageCenterStorageError.attachmentLimit }
+        latest.draftAttachments.append(contentsOf: added)
       }
-      saved.draftAttachments.append(contentsOf: added)
-      guard persist() else { throw MessageCenterStorageError.storageUnavailable }
       state.submissionError = nil
-      rebuildPresentation()
     } catch {
-      saved.draftAttachments.removeAll { item in added.contains(where: { $0.id == item.id }) }
       for item in added { try? storage.removeDraft(id: item.id) }
       state.submissionError = error.localizedDescription
     }
   }
 
   public func removeAttachment(id: String, feedbackID: String?) {
-    guard
-      let index = saved.draftAttachments.firstIndex(where: {
-        $0.id == id && $0.feedbackID == feedbackID
-      })
+    guard saved.draftAttachments.contains(where: { $0.id == id && $0.feedbackID == feedbackID })
     else { return }
-    let item = saved.draftAttachments.remove(at: index)
-    guard persist() else {
-      saved.draftAttachments.insert(item, at: index)
+    var removed = false
+    do {
+      try updateSaved { latest in
+        if let index = latest.draftAttachments.firstIndex(where: {
+          $0.id == id && $0.feedbackID == feedbackID
+        }) {
+          latest.draftAttachments.remove(at: index)
+          removed = true
+        }
+      }
+    } catch {
+      reportStorageFailure()
       return
     }
-    if !activeAttachmentIDs.contains(id),
-      !saved.pending.values.contains(where: { $0.attachments.contains(where: { $0.id == id }) })
-    {
-      do { try storage?.removeDraft(id: id) } catch { state.submissionError = "无法删除本机截图。" }
+    if removed {
+      do { try removeUnreferencedDrafts([id]) } catch { state.submissionError = "无法删除本机截图。" }
     }
-    rebuildPresentation()
   }
 
   public func attachmentURL(id: String, feedbackID: String?) -> URL? {
@@ -426,15 +462,32 @@ public final class MessageCenterController {
     state.draftAttachments = saved.draftAttachments
   }
 
-  @discardableResult
-  private func persist() -> Bool {
-    do {
-      guard let storage else { throw MessageCenterStorageError.storageUnavailable }
-      try storage.save(saved)
-      return true
-    } catch {
-      state.error = "无法保存消息中心的本机数据，请检查本机存储。"
-      return false
+  private func updateSaved(_ change: (inout MessageCenterSavedState) throws -> Void) throws {
+    guard let storage else { throw MessageCenterStorageError.storageUnavailable }
+    applySaved(try storage.update(change))
+  }
+
+  private func applySaved(_ latest: MessageCenterSavedState) {
+    if saved.notices != latest.notices { setNoticeCursor(nil) }
+    saved = latest
+    rebuildPresentation()
+  }
+
+  private func setNoticeCursor(_ cursor: String?) {
+    nextNoticeCursor = cursor
+    state.hasMoreNotices = cursor != nil
+  }
+
+  private func reportStorageFailure() {
+    state.error = "无法保存消息中心的本机数据，请检查本机存储。"
+  }
+
+  private func removeUnreferencedDrafts(_ ids: Set<String>) throws {
+    guard let storage else { throw MessageCenterStorageError.storageUnavailable }
+    let drafts = Set(saved.draftAttachments.map(\.id))
+    let pending = Set(saved.pending.values.lazy.flatMap(\.attachments).map(\.id))
+    for id in ids.subtracting(drafts).subtracting(pending) {
+      try storage.removeDraft(id: id)
     }
   }
 
@@ -458,7 +511,7 @@ extension MessageCenterController {
     guard submissionTask == nil else { return }
     var nextState = state
     nextState.submissionAttemptID = UUID().uuidString.lowercased()
-    guard storage != nil else {
+    guard let storage else {
       nextState.submissionError = MessageCenterStorageError.storageUnavailable.localizedDescription
       state = nextState
       return
@@ -470,71 +523,72 @@ extension MessageCenterController {
       state = nextState
       return
     }
-    let scope = feedbackID ?? "new"
-    var attachments = saved.draftAttachments.filter { $0.feedbackID == feedbackID }
-    activeAttachmentIDs = Set(attachments.map(\.id))
+    let attachments = saved.draftAttachments.filter { $0.feedbackID == feedbackID }
     nextState.isSubmitting = true
     nextState.submissionError = nil
     state = nextState
     submissionTask = Task { [weak self] in
       guard let self else { return }
       defer {
-        let finishedIDs = activeAttachmentIDs
-        activeAttachmentIDs = []
-        for id in finishedIDs
-        where !saved.draftAttachments.contains(where: { $0.id == id })
-          && !saved.pending.values.contains(where: {
-            $0.attachments.contains(where: { $0.id == id })
-          })
-        {
-          do { try storage?.removeDraft(id: id) } catch { state.error = "无法删除本机截图副本。" }
+        if !Task.isCancelled {
+          submissionTask = nil
+          state.isSubmitting = false
         }
-        submissionTask = nil
-        state.isSubmitting = false
       }
       do {
-        if let pending = saved.pending[scope] {
-          let same =
-            pending.feedbackID == feedbackID && pending.category == category
-            && pending.body == body && pending.attachments.map(\.id) == attachments.map(\.id)
-          if !same && pending.definitivelyRejected == true {
-            let replacement = try replaceRejected(
-              pending, feedbackID: feedbackID, category: category, body: body,
-              attachments: attachments)
-            let result = try await execute(replacement)
-            try Task.checkCancellation()
-            try finalize(replacement, result: result, keeping: [])
-            state.submissionReceipt = receipt(replacement, feedback: result)
-            return
-          }
-          let result = try await execute(pending)
-          try Task.checkCancellation()
-          if same {
-            try finalize(pending, result: result, keeping: [])
-            state.submissionReceipt = receipt(pending, feedback: result)
-            return
-          }
-          let keep = Set(attachments.map(\.id))
-          try finalize(pending, result: result, keeping: keep)
-          attachments = try copyReusedAttachments(attachments, previous: pending)
+        let lock = try storage.lockSubmission()
+        defer { withExtendedLifetime(lock) {} }
+        applySaved(try storage.load())
+        do {
+          try await send(
+            feedbackID: feedbackID, category: category, body: body, attachments: attachments)
+        } catch {
+          if !Task.isCancelled { recordDefinitiveFailure(error, scope: feedbackID ?? "new") }
+          throw error
         }
-        let pending = try await begin(
-          feedbackID: feedbackID, category: category, body: body, attachments: attachments)
-        let result = try await execute(pending)
-        try Task.checkCancellation()
-        try finalize(pending, result: result, keeping: [])
-        state.submissionReceipt = receipt(pending, feedback: result)
       } catch {
-        if !Task.isCancelled {
-          recordDefinitiveFailure(error, scope: scope)
-          state.submissionError = error.localizedDescription
-        }
+        if !Task.isCancelled { state.submissionError = error.localizedDescription }
       }
     }
   }
 
+  private func send(
+    feedbackID: String?, category: String, body: String, attachments: [MessageCenterDraftAttachment]
+  ) async throws {
+    var attachments = attachments
+    if let pending = saved.pending[feedbackID ?? "new"] {
+      let same =
+        pending.category == category && pending.body == body
+        && pending.attachments.map(\.id) == attachments.map(\.id)
+      if same {
+        try await sendAndFinalize(pending)
+        return
+      }
+      if pending.definitivelyRejected == true {
+        let replacement = try replaceRejected(
+          pending, category: category, body: body, attachments: attachments)
+        try await sendAndFinalize(replacement)
+        return
+      }
+      let result = try await execute(pending)
+      try Task.checkCancellation()
+      try finalize(pending, result: result, keeping: Set(attachments.map(\.id)))
+      attachments = try copyReusedAttachments(attachments, previous: pending)
+    }
+    let pending = try await begin(
+      feedbackID: feedbackID, category: category, body: body, attachments: attachments)
+    try await sendAndFinalize(pending)
+  }
+
+  private func sendAndFinalize(_ pending: MessageCenterPendingSubmission) async throws {
+    let result = try await execute(pending)
+    try Task.checkCancellation()
+    try finalize(pending, result: result, keeping: [])
+    state.submissionReceipt = receipt(pending, feedback: result)
+  }
+
   private func recordDefinitiveFailure(_ error: Error, scope: String) {
-    guard var pending = saved.pending[scope] else { return }
+    guard saved.pending[scope] != nil else { return }
     let rejected: Bool
     switch error {
     case MessageCenterClientError.service(let code, _):
@@ -546,30 +600,26 @@ extension MessageCenterController {
     default: rejected = false
     }
     guard rejected else { return }
-    pending.definitivelyRejected = true
-    saved.pending[scope] = pending
-    _ = persist()
+    do {
+      try updateSaved { $0.pending[scope]?.definitivelyRejected = true }
+    } catch {
+      reportStorageFailure()
+    }
   }
 
   private func replaceRejected(
-    _ previous: MessageCenterPendingSubmission, feedbackID: String?, category: String,
+    _ previous: MessageCenterPendingSubmission, category: String,
     body: String, attachments: [MessageCenterDraftAttachment]
   ) throws -> MessageCenterPendingSubmission {
     let replacement = MessageCenterPendingSubmission(
-      requestID: UUID().uuidString.lowercased(), feedbackID: feedbackID, category: category,
+      requestID: UUID().uuidString.lowercased(), feedbackID: previous.feedbackID,
+      category: category,
       body: body, secretReference: previous.secretReference, attachments: attachments)
-    let scope = feedbackID ?? "new"
-    saved.pending[scope] = replacement
-    guard persist() else {
-      saved.pending[scope] = previous
-      throw MessageCenterStorageError.storageUnavailable
-    }
-    let keptIDs = Set(attachments.map(\.id))
-    for old in previous.attachments
-    where !keptIDs.contains(old.id)
-      && !saved.draftAttachments.contains(where: { $0.id == old.id })
-    {
-      do { try storage?.removeDraft(id: old.id) } catch { state.error = "无法删除本机截图副本。" }
+    try savePending(replacement)
+    do {
+      try removeUnreferencedDrafts(Set(previous.attachments.map(\.id)))
+    } catch {
+      state.error = "无法删除本机截图副本。"
     }
     return replacement
   }
@@ -595,14 +645,23 @@ extension MessageCenterController {
     let pending = MessageCenterPendingSubmission(
       requestID: UUID().uuidString.lowercased(), feedbackID: feedbackID, category: category,
       body: body, secretReference: reference, attachments: attachments)
-    let scope = feedbackID ?? "new"
-    saved.pending[scope] = pending
-    guard persist() else {
-      saved.pending.removeValue(forKey: scope)
+    do {
+      try savePending(pending)
+    } catch {
       if feedbackID == nil { try? await secrets.remove(SecretReference(validating: reference)) }
-      throw MessageCenterStorageError.storageUnavailable
+      throw error
     }
     return pending
+  }
+
+  private func savePending(_ pending: MessageCenterPendingSubmission) throws {
+    try updateSaved { latest in
+      // The composer can only send the attachments this window showed to the user.
+      guard pending.attachments.allSatisfy(latest.draftAttachments.contains) else {
+        throw MessageCenterStorageError.draftChanged
+      }
+      latest.pending[pending.feedbackID ?? "new"] = pending
+    }
   }
 
   private func execute(_ pending: MessageCenterPendingSubmission) async throws
@@ -641,26 +700,20 @@ extension MessageCenterController {
     _ pending: MessageCenterPendingSubmission, result: MessageCenterFeedbackRecord,
     keeping: Set<String>
   ) throws {
-    let previous = saved
-    if let index = saved.feedbacks.firstIndex(where: { $0.feedback.id == result.id }) {
-      if saved.feedbacks[index].feedback.updatedAt <= result.updatedAt {
-        saved.feedbacks[index].feedback = result
-      }
-    } else {
-      saved.feedbacks.append(
-        MessageCenterSavedFeedback(feedback: result, secretReference: pending.secretReference))
-    }
-    saved.pending.removeValue(forKey: pending.feedbackID ?? "new")
     let ids = Set(pending.attachments.map(\.id)).subtracting(keeping)
-    saved.draftAttachments.removeAll { ids.contains($0.id) }
-    guard persist() else {
-      saved = previous
-      throw MessageCenterStorageError.storageUnavailable
+    try updateSaved { latest in
+      if let index = latest.feedbacks.firstIndex(where: { $0.feedback.id == result.id }) {
+        if latest.feedbacks[index].feedback.updatedAt <= result.updatedAt {
+          latest.feedbacks[index].feedback = result
+        }
+      } else {
+        latest.feedbacks.append(
+          MessageCenterSavedFeedback(feedback: result, secretReference: pending.secretReference))
+      }
+      latest.pending.removeValue(forKey: pending.feedbackID ?? "new")
+      latest.draftAttachments.removeAll { ids.contains($0.id) }
     }
-    for id in ids where !saved.draftAttachments.contains(where: { $0.id == id }) {
-      do { try storage?.removeDraft(id: id) } catch { state.error = "无法删除已发送的本机截图。" }
-    }
-    rebuildPresentation()
+    do { try removeUnreferencedDrafts(ids) } catch { state.error = "无法删除已发送的本机截图。" }
   }
 
   private func copyReusedAttachments(
@@ -678,26 +731,25 @@ extension MessageCenterController {
           size: copy.size, feedbackID: copy.feedbackID)
         replacements.append((item, renamed))
       }
-      let previousState = saved
-      for (old, new) in replacements {
-        if let index = saved.draftAttachments.firstIndex(where: { $0.id == old.id }) {
-          saved.draftAttachments[index] = new
+      guard !replacements.isEmpty else { return attachments }
+      try updateSaved { latest in
+        for (old, new) in replacements {
+          guard let index = latest.draftAttachments.firstIndex(of: old) else {
+            throw MessageCenterStorageError.draftChanged
+          }
+          latest.draftAttachments[index] = new
         }
-      }
-      guard persist() else {
-        saved = previousState
-        throw MessageCenterStorageError.storageUnavailable
-      }
-      for (old, _) in replacements {
-        do { try storage.removeDraft(id: old.id) } catch { state.error = "无法删除本机截图副本。" }
-      }
-      rebuildPresentation()
-      return attachments.map { item in replacements.first(where: { $0.0.id == item.id })?.1 ?? item
       }
     } catch {
       for (_, item) in replacements { try? storage.removeDraft(id: item.id) }
       throw error
     }
+    do {
+      try removeUnreferencedDrafts(Set(replacements.map { $0.0.id }))
+    } catch {
+      state.error = "无法删除本机截图副本。"
+    }
+    return attachments.map { item in replacements.first(where: { $0.0.id == item.id })?.1 ?? item }
   }
 
   private func receipt(

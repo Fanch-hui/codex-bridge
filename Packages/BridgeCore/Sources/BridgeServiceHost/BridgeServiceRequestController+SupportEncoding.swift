@@ -3,7 +3,7 @@ import Foundation
 
 extension BridgeServiceRequestController {
   static func deadline() -> ContinuousClock.Instant {
-    ContinuousClock.now.advanced(by: .seconds(20))
+    ContinuousClock.now.advanced(by: .seconds(BridgeServiceIPC.requestWorkBudgetSeconds))
   }
 
   static func fallbackFailure(

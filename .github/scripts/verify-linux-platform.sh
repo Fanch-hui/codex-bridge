@@ -18,7 +18,9 @@ python3 -B "$root/Scripts/test_linux_package_maintenance.py"
 dbus-run-session -- bash -euo pipefail <<'SH'
 python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_hex(16))' |
   gnome-keyring-daemon --unlock --components=secrets >/dev/null
-swift test --package-path "$CODEX_BRIDGE_TEST_PACKAGE" --build-system swiftbuild \
-  -Xswiftc -DSQLITE_DISABLE_SNAPSHOT \
-  --filter 'LinuxServiceIPCTests|LinuxShutdownOptionsTests|LinuxSecretServiceStoreTests|LinuxNetworkSandboxTests|BridgeCodexRPCLinuxTests|BridgeTunnelLinuxTests|BridgeServiceTunnelTests|ManagedStdioProcessPOSIXTests|ManagedProcessOwnershipTests|BridgeEmbeddedDSHTests|BridgeAgentSetupTests|AgentSetupLoginLauncherTests|AgentSetupIPCTests|BridgeAgentProgressTests|BridgeConversationLinuxTests|BridgeServiceCoreLinuxProgressTests'
+suite=(swift test --package-path "$CODEX_BRIDGE_TEST_PACKAGE" --build-system swiftbuild
+  -Xswiftc -DSQLITE_DISABLE_SNAPSHOT)
+"${suite[@]}" --filter 'LinuxServiceIPCTests|LinuxShutdownOptionsTests|LinuxSecretServiceStoreTests|LinuxNetworkSandboxTests|BridgeCodexRPCLinuxTests|BridgeTunnelLinuxTests|BridgeServiceTunnelTests|ManagedStdioProcessPOSIXTests|ManagedProcessOwnershipTests|BridgeEmbeddedDSHTests|BridgeAgentSetupTests|AgentSetupLoginLauncherTests|AgentSetupIPCTests|BridgeAgentProgressTests|BridgeConversationLinuxTests|BridgeServiceCoreLinuxProgressTests'
+# Each case owns its XCTest main loop and URLSession fixtures.
+"${suite[@]}" --parallel --num-workers 1 --filter 'MessageCenterControllerTests|WindowsWorkbenchProjectContextTests'
 SH

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { spawnClaude } from './process.mjs';
+import { LauncherDiagnostic } from './launcher-diagnostic.mjs';
+import { isClaudeScript, spawnClaude } from './process.mjs';
 import { HostError, requireValue } from './validation.mjs';
 
 export const sdkVersion = '0.3.317';
@@ -73,10 +74,11 @@ export async function loadSDK() {
 
 async function runCLI(executable, args) {
   return new Promise((resolve, reject) => {
-    const script = /\.(?:js|mjs|tsx|ts|jsx)$/u.test(executable);
+    const script = isClaudeScript(executable);
     const command = script ? (process.env.CODEX_BRIDGE_CLAUDE_ISOLATED === '1' ? 'node' : process.execPath) : executable;
     const commandArgs = script ? [executable, ...args] : args;
-    const child = spawnClaude(command, commandArgs, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const child = spawnClaude(command, commandArgs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const diagnostic = new LauncherDiagnostic(child.stderr);
     const parts = []; let size = 0, settled = false;
     const timer = setTimeout(() => { child.kill('SIGKILL'); finish(new HostError('cli_timeout')); }, 10000);
     function finish(error, result) {
@@ -90,7 +92,11 @@ async function runCLI(executable, args) {
       parts.push(chunk);
     });
     child.once('error', () => finish(new HostError('cli_unavailable')));
-    child.once('close', code => finish(null, { code, text: Buffer.concat(parts).toString('utf8') }));
+    child.once('close', async code => {
+      const launcherCode = await diagnostic.codeForExit(code);
+      if (launcherCode) finish(new HostError(launcherCode));
+      else finish(null, { code, text: Buffer.concat(parts).toString('utf8') });
+    });
   });
 }
 

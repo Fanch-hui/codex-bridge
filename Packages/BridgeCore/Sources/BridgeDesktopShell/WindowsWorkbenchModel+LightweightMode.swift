@@ -16,7 +16,7 @@
         {
           openConversation(for: task)
         }
-        if previous == true, connectionState == .connected {
+        if previous != false, connectionState == .connected {
           Task { [weak self] in await self?.refreshTasks() }
           scheduleDeferredConnectionWork(
             generation: connectionGeneration, notifyOnConnect: true)

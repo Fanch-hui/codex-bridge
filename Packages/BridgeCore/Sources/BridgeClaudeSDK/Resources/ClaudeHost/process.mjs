@@ -1,6 +1,11 @@
 import { spawn } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
+import { LauncherDiagnostic } from './launcher-diagnostic.mjs';
 import { HostError } from './validation.mjs';
+
+export function isClaudeScript(executable) {
+  return /\.(?:js|mjs|tsx|ts|jsx)$/u.test(executable);
+}
 
 export function spawnClaude(command, args, options) {
   if (process.env.CODEX_BRIDGE_CLAUDE_ISOLATED === '1') {
@@ -54,7 +59,7 @@ function isolationArtifact(raw) {
 export class ClaudeProcesses {
   constructor() { this.children = new Set(); }
 
-  spawn(options) {
+  spawn(options, cliPath) {
     const child = spawnClaude(options.command, options.args, {
       cwd: options.cwd, env: options.env, signal: options.signal,
       stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
@@ -64,19 +69,27 @@ export class ClaudeProcesses {
       child.once('exit', resolve);
       child.once('error', () => { if (!child.pid) resolve(); });
     });
-    child.stderr.resume();
+    const isLauncher = isClaudeScript(cliPath)
+      ? options.command === 'node' && options.args[0] === cliPath
+      : options.command === cliPath;
+    if (isLauncher) entry.diagnostic = new LauncherDiagnostic(child.stderr);
+    else child.stderr.resume();
     this.children.add(entry);
     return child;
   }
 
   async close() {
+    let diagnostic = null;
     for (const entry of this.children) {
       if (!await wait(entry.exited, 8000)) {
         entry.child.kill('SIGKILL');
         if (!await wait(entry.exited, 3000)) throw new HostError('process_exit_unconfirmed');
       }
+      const launcherExit = entry.diagnostic?.codeForExit(entry.child.exitCode);
+      diagnostic = launcherExit && await wait(launcherExit, 1000) ? await launcherExit : null;
       this.children.delete(entry);
     }
+    return diagnostic;
   }
 }
 

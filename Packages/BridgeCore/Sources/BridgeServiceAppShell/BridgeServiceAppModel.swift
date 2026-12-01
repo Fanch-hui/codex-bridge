@@ -224,6 +224,9 @@ public final class BridgeServiceAppModel: ObservableObject {
   }
   /// Bridge-managed default workspace reported by the service; the fallback project context.
   @Published public internal(set) var defaultProjectID: String?
+  @Published var projectListIssue: String?
+  var projectReadGeneration: UInt64 = 0
+  var isReadingProjects = false
   @Published public internal(set) var workbenchPermissionMode = "full"
   @Published public internal(set) var workbenchCommandReceipt: BridgeDesktopWorkbenchCommandReceipt?
   @Published public internal(set) var embeddedDSHReceipts: [BridgeDesktopEmbeddedDSHReceipt] = []

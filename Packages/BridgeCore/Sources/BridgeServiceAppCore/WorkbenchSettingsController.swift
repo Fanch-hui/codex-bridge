@@ -34,6 +34,7 @@ public final class WorkbenchSettingsController {
     guard !state.isChanging else { return }
     generation &+= 1
     let requestGeneration = generation
+    if state.enabled == nil { state.errorMessage = nil }
     do {
       let settings = try await read()
       guard requestGeneration == generation, !state.isChanging else { return }

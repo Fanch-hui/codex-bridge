@@ -1,6 +1,14 @@
 import BridgeSecurity
 import Foundation
 
+#if os(Windows)
+  import WinSDK
+#elseif canImport(Darwin)
+  import Darwin
+#else
+  import Glibc
+#endif
+
 struct MessageCenterSavedFeedback: Codable, Sendable {
   var feedback: MessageCenterFeedbackRecord
   let secretReference: String
@@ -52,12 +60,38 @@ struct MessageCenterStorage: Sendable {
   }
 
   func load() throws -> MessageCenterSavedState {
+    try withStateLock { try read() }
+  }
+
+  func update(_ change: (inout MessageCenterSavedState) throws -> Void) throws
+    -> MessageCenterSavedState
+  {
+    try withStateLock {
+      var state = try read()
+      try change(&state)
+      try save(state)
+      return state
+    }
+  }
+
+  func lockSubmission() throws -> MessageCenterFileLock {
+    try MessageCenterFileLock(url: root.appendingPathComponent("submission.lock"), wait: false)
+  }
+
+  private func withStateLock<T>(_ body: () throws -> T) throws -> T {
+    let lock = try MessageCenterFileLock(
+      url: root.appendingPathComponent("state.lock"), wait: true)
+    defer { withExtendedLifetime(lock) {} }
+    return try body()
+  }
+
+  private func read() throws -> MessageCenterSavedState {
     let url = root.appendingPathComponent("state.json")
     guard manager.fileExists(atPath: url.path) else { return MessageCenterSavedState() }
     return try JSONDecoder().decode(MessageCenterSavedState.self, from: Data(contentsOf: url))
   }
 
-  func save(_ state: MessageCenterSavedState) throws {
+  private func save(_ state: MessageCenterSavedState) throws {
     let destination = root.appendingPathComponent("state.json")
     let temporary = root.appendingPathComponent("state-\(UUID().uuidString).tmp")
     do {
@@ -163,11 +197,65 @@ struct MessageCenterStorage: Sendable {
   }
 }
 
+// Lock the sidecar, whose file identity stays stable when a new state.json is published.
+final class MessageCenterFileLock {
+  #if os(Windows)
+    private let handle: HANDLE
+  #else
+    private let descriptor: Int32
+  #endif
+
+  init(url: URL, wait: Bool) throws {
+    #if os(Windows)
+      let opened = url.path.withCString(encodedAs: UTF16.self) {
+        CreateFileW(
+          $0, DWORD(GENERIC_READ | GENERIC_WRITE), DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE),
+          nil, DWORD(OPEN_ALWAYS), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+      }
+      guard let opened, opened != INVALID_HANDLE_VALUE else {
+        throw MessageCenterStorageError.storageUnavailable
+      }
+      let flags = DWORD(LOCKFILE_EXCLUSIVE_LOCK | (wait ? 0 : LOCKFILE_FAIL_IMMEDIATELY))
+      var overlapped = OVERLAPPED()
+      guard LockFileEx(opened, flags, 0, 1, 0, &overlapped) else {
+        let error = GetLastError()
+        _ = CloseHandle(opened)
+        throw error == ERROR_LOCK_VIOLATION
+          ? MessageCenterStorageError.submissionInProgress : .storageUnavailable
+      }
+      handle = opened
+    #else
+      let opened = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+      guard opened >= 0 else { throw MessageCenterStorageError.storageUnavailable }
+      while flock(opened, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0 {
+        let error = errno
+        if error == EINTR { continue }
+        close(opened)
+        throw error == EWOULDBLOCK
+          ? MessageCenterStorageError.submissionInProgress : .storageUnavailable
+      }
+      descriptor = opened
+    #endif
+  }
+
+  deinit {
+    #if os(Windows)
+      var overlapped = OVERLAPPED()
+      _ = UnlockFileEx(handle, 0, 1, 0, &overlapped)
+      _ = CloseHandle(handle)
+    #else
+      close(descriptor)
+    #endif
+  }
+}
+
 enum MessageCenterStorageError: Error, LocalizedError {
   case invalidImage
   case attachmentLimit
   case missingFeedback
   case storageUnavailable
+  case draftChanged
+  case submissionInProgress
 
   var errorDescription: String? {
     switch self {
@@ -175,6 +263,8 @@ enum MessageCenterStorageError: Error, LocalizedError {
     case .attachmentLimit: "每条反馈最多添加 3 张图片，合计不超过 10 MB。"
     case .missingFeedback: "反馈记录不可用，请刷新后重试。"
     case .storageUnavailable: "无法保存消息中心数据，请检查本机存储。"
+    case .draftChanged: "截图草稿已变更，请核对附件后重试。"
+    case .submissionInProgress: "另一个窗口正在发送反馈，请稍后重试。"
     }
   }
 }

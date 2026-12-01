@@ -15,4 +15,5 @@ public enum BridgeServiceIPC {
   public static let launchAgentPlistName = "org.codexbridge.service.plist"
   public static let schemaVersion = 4
   public static let maximumMessageBytes = 8 * 1_024 * 1_024
+  package static let requestWorkBudgetSeconds = 20
 }

@@ -6,11 +6,10 @@ extension BridgeServiceAppModel {
     installationID: String?,
     providerID: String = "opencode"
   ) async {
-    let projectID = selectedProjectID
     let normalizedInstallationID = installationID.flatMap { $0.isEmpty ? nil : $0 }
     let scope = agentModelScope(
       installationID: normalizedInstallationID,
-      projectID: projectID, providerID: providerID)
+      projectID: selectedProjectID, providerID: providerID)
     updateAgentModelScope(scope, providerID: providerID)
     incrementAgentModelCatalogGeneration(for: providerID)
     let catalogGeneration = agentModelCatalogGeneration(for: providerID)
@@ -28,7 +27,7 @@ extension BridgeServiceAppModel {
       await mutation.value
     }
     guard !Task.isCancelled,
-      agentModelCatalogScopes[providerID] == scope, selectedProjectID == projectID
+      agentModelCatalogScopes[providerID] == scope
     else { return }
     let defaultRevision = agentModelDefaultRevision(for: providerID)
     guard let client = try? currentClient() else { return }
@@ -43,7 +42,7 @@ extension BridgeServiceAppModel {
       defaultReadError = Self.message(error)
     }
     guard !Task.isCancelled,
-      agentModelCatalogScopes[providerID] == scope, selectedProjectID == projectID
+      agentModelCatalogScopes[providerID] == scope
     else { return }
     if defaultLoadGeneration == agentModelDefaultLoadGeneration(for: providerID),
       defaultRevision == agentModelDefaultRevision(for: providerID), let persistedDefault
@@ -51,12 +50,12 @@ extension BridgeServiceAppModel {
       applyAgentModelDefault(persistedDefault, providerID: providerID)
     }
     let hydration = await loadAgentModelHydration(
-      client: client, installationID: normalizedInstallationID, projectID: projectID,
+      client: client, installationID: normalizedInstallationID, projectID: scope.projectID,
       persistedDefault: persistedDefault)
     let modelResponse = hydration.response
 
     guard !Task.isCancelled,
-      agentModelCatalogScopes[providerID] == scope, selectedProjectID == projectID
+      agentModelCatalogScopes[providerID] == scope
     else { return }
     if catalogGeneration == agentModelCatalogGeneration(for: providerID) {
       if let modelResponse { setAgentModelOptions(modelResponse.models, providerID: providerID) }
@@ -89,7 +88,7 @@ extension BridgeServiceAppModel {
             ? persistedDefault.effort : nil)
         guard defaultLoadGeneration == agentModelDefaultLoadGeneration(for: providerID),
           defaultRevision == agentModelDefaultRevision(for: providerID),
-          agentModelCatalogScopes[providerID] == scope, selectedProjectID == projectID
+          agentModelCatalogScopes[providerID] == scope
         else { return }
         incrementAgentModelDefaultRevision(for: providerID)
         applyAgentModelDefault(corrected, providerID: providerID)

@@ -1,11 +1,10 @@
 import BridgeAgentCore
 import BridgeIPC
-import BridgeServiceCore
 import Foundation
 
 enum ServiceAgentSetupLogin {
   static func command(
-    request: IPCAgentSetupRequest, runtime: ServiceAgentSetupRuntime, paths: ServiceDataPaths
+    request: IPCAgentSetupRequest, runtime: ServiceAgentSetupRuntime, workingDirectory: String
   ) throws -> IPCAgentSetupLoginCommand? {
     if request.providerID == AgentProviderID.deepSeekHarness.rawValue { return nil }
     let source = ToolDiscoveryEnvironment.current()
@@ -32,7 +31,7 @@ enum ServiceAgentSetupLogin {
     }
     return IPCAgentSetupLoginCommand(
       executablePath: executable, arguments: arguments,
-      workingDirectory: paths.supervisorScratchURL.path, environment: environment,
+      workingDirectory: workingDirectory, environment: environment,
       instructions: spec.instructions, documentationURL: spec.url)
   }
 

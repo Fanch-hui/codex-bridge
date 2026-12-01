@@ -39,7 +39,10 @@
     var modelsLoaded = false, modelRequest = 0, modelRefresh = null, catalogDefault = null, defaultRevision = 0;
     var auth = { authenticated: false, signingIn: false }, authRevision = 0, authKnown = false;
     var sessionID = null, projectID = null, pending = null, running = false, projectInitialized = false;
-    var draftChoice = null, draftSlot = "new";
+    var draftSlot = typeof saved.activeDraftSlot === "string" ? saved.activeDraftSlot : "new";
+    // The draft keeps its storage identity while the service is still resolving its project.
+    var draftProjectID = !saved.activeSessionID && M.retainsDraft(drafts[JSON.stringify([saved.activeProjectID, draftSlot])])
+      ? saved.activeProjectID || null : null;
     var jobs = O.create(saved), inFlight = new Set();
     var workspaceRequests = global.CodexBridgeDesktopEmbeddedDSHWorkspaceRequests.create(saved.workspaceBindIDs, T.requestID, persist);
     var bindingSessions = new Set();
@@ -216,7 +219,8 @@
     function persist() {
       if (persistTimer !== null) { global.clearTimeout(persistTimer); persistTimer = null; }
       var snapshot = { selected: selected, drafts: drafts, pendingJobs: jobs.list(),
-        activeSessionID: sessionID, activeProjectID: projectID, activeDraftSlot: sessionID ? null : draftSlot, lastModel: lastModel,
+        activeSessionID: sessionID, activeProjectID: sessionID ? projectID : draftProjectID,
+        activeDraftSlot: sessionID ? null : draftSlot, lastModel: lastModel,
         sessions: P.navigationIndex(directory.items()), workspaceBindIDs: workspaceRequests.savedIDs() };
       var legacy = jobs.list().find(function (job) { return job.legacyPending; });
       if (legacy) snapshot.pending = legacy;
@@ -231,21 +235,32 @@
     function flushPersist() { if (persistTimer !== null) persist(); }
     function projectKey(id) { return id == null ? "" : id; }
     // A new conversation starts in the default workspace unless a project was picked for it.
-    function draftProject() {
+    function draftProject(choice) {
       var projects = S.safeArray(page.projects);
-      var valid = draftChoice && (!projects.length || projects.some(function (item) { return item.id === draftChoice; }));
-      return valid ? draftChoice : S.defaultProjectID(page);
+      return choice && projects.some(function (item) { return item.id === choice; }) ? choice : S.defaultProjectID(page);
     }
     // Changing the project of the draft keeps its text and selections; project files stay behind.
     function moveDraftToProject(nextProject) {
-      var previous = currentDraftKey();
-      attachmentPaths = []; navigationRevision++; sessionNavigation++;
-      projectID = nextProject; delete drafts[previous];
-      refreshPending(); saveDraft(); updateAttachments();
+      var previous = currentDraftKey(), draft = drafts[previous];
+      projectID = nextProject;
+      if (nextProject) draftProjectID = nextProject;
+      navigationRevision++; sessionNavigation++; refreshPending();
+      if (previous !== currentDraftKey()) {
+        attachmentPaths = [];
+        if (draft) draft.attachmentPaths = attachmentPaths;
+        delete drafts[previous];
+        if (M.retainsDraft(draft)) {
+          if (M.retainsDraft(drafts[currentDraftKey()])) draftSlot = "draft:" + T.requestID();
+          drafts[currentDraftKey()] = draft;
+        } else if (M.retainsDraft(drafts[currentDraftKey()])) {
+          loadDraft();
+        }
+      }
+      persist(); updateAttachments();
     }
     function chooseDraftProject(id) {
       if (sessionID || pending || !id || id === projectID) return;
-      draftChoice = id; moveDraftToProject(id); message = ""; render();
+      moveDraftToProject(id); message = ""; render();
       if (onProjectChange) onProjectChange(id);
     }
     function updateProjectPicker() {
@@ -259,7 +274,7 @@
       loading = !!pending && inFlight.has(pending.requestId);
       restoredPending = !!pending && !loading && !pending.error;
     }
-    function currentDraftKey() { return JSON.stringify([projectID, sessionID || draftSlot]); }
+    function currentDraftKey() { return JSON.stringify([sessionID ? projectID : draftProjectID, sessionID || draftSlot]); }
     function saveDraft(debounce) {
       var draft = { text: view.input.value, model: chosenModel, effort: chosenEffort,
         attachmentPaths: attachmentPaths.slice(), attachmentRefs: attachmentRefs.slice(),
@@ -400,7 +415,13 @@
       }
       if (attachmentView) attachmentView.setDisabled(!!pending);
     }
+    function draftProjectIssue() {
+      if (sessionID || !page.projectListIssue) return "";
+      var known = S.safeArray(page.projects).some(function (item) { return item.id === projectID; });
+      return known ? "" : page.projectListIssue;
+    }
     function validate() {
+      var projectIssue = draftProjectIssue();
       var blocked = !!pending, invalid = view.input.value.indexOf("\u0000") >= 0 || new TextEncoder().encode(view.input.value).length > 32768;
       var model = modelChoices.find(function (choice) { return choice.id === view.model.value; });
       var modelPending = !!(!(orchestrator && orchestrator.active()) && model && model.pending);
@@ -411,7 +432,7 @@
       var dispatch = dispatcher ? dispatcher.inspect(view.input.value, attachmentRefs.length) : noDispatch;
       view.send.disabled = blocked || loading || commandPreparing || !dispatch.active && (restoringSelection || loadingAuth)
         || !connected || !history.ready() || !permissionState.ready
-        || !!sessionID && !directory.ready() || !sessionID && !projectID
+        || !!sessionID && !directory.ready() || !sessionID && (!projectID || !!projectIssue)
         || permissionState.loading || permissionState.writing || !!permissionState.error || !!attachmentError
         || !!(attachmentDraft && attachmentDraft.attachmentBusy)
         || !isSlashCommand && !dispatch.active && !(orchestrator && orchestrator.active()) && (!view.model.value || !!(model && model.pending))
@@ -424,18 +445,20 @@
       view.modeWrapper.hidden = !running; view.mode.disabled = blocked;
       var recoverable = !!pending && !pending.verifying && !loading && (!!pending.error || restoredPending);
       var reloadConversation = !!history.failure(), retryLoad = hasLoadFailure();
-      view.recovery.hidden = !recoverable && !reloadConversation && !retryLoad; view.recover.hidden = view.recovery.hidden;
+      view.recovery.hidden = !recoverable && !reloadConversation && !retryLoad && !projectIssue; view.recover.hidden = view.recovery.hidden;
       view.recover.textContent = "恢复提交";
       if (reloadConversation) view.recover.textContent = "重新加载对话";
+      else if (projectIssue) view.recover.textContent = "重新读取项目";
       else if (retryLoad) view.recover.textContent = "重试加载";
       view.edit.hidden = !recoverable || pending.phase === "prompt" && !pending.error;
       view.recover.disabled = reloadConversation ? !serviceConnected
-        : !retryLoad && (!recoverable || !connected || !history.ready() && pending.phase !== "create");
+        : !projectIssue && !retryLoad && (!recoverable || !connected || !history.ready() && pending.phase !== "create");
       view.edit.disabled = !recoverable;
-      var hint = message;
+      var hint = projectIssue || message;
       if (!hint && recoverable) hint = pending.error || "上一次提交尚未确认。";
       var invalidHint = "消息不能包含 NUL，且不能超过 32768 字节。";
-      if (!hint && !connected) hint = "正在连接工作台…";
+      if (!hint && !serviceConnected) hint = "正在等待后台服务…";
+      else if (!hint && !connected) hint = "正在连接工作台…";
       else if (!hint && !history.ready()) hint = "正在载入对话…";
       else if (!hint && !sessionID && !projectID) hint = "正在读取默认工作区…";
       else if (!hint && permissionState.error) hint = permissionState.error;
@@ -588,14 +611,15 @@
     function loadEarlier() { return history.loadEarlier(); }
     function select(id, nextDraftProjectID, nextDraftSlot) {
       var target = directory.get(id);
-      if (!id) draftChoice = nextDraftProjectID || null;
-      var nextProject = id ? target && target.projectID || null : draftProject();
+      var nextProject = id ? target && target.projectID || null : draftProject(nextDraftProjectID);
       var slot = id ? "new" : nextDraftSlot || "new";
-      if (id === sessionID && nextProject === projectID && (id || slot === draftSlot)) return Promise.resolve();
+      var owner = nextProject || nextDraftProjectID || null;
+      if (id === sessionID && nextProject === projectID && (id || slot === draftSlot && owner === draftProjectID)) return Promise.resolve();
       navigationRevision++; sessionNavigation++;
       if (mentions) mentions.hide();
       if (slashCommands) slashCommands.hide();
-      saveDraft(); sessionID = id || null; projectID = nextProject; draftSlot = slot; refreshPending(); history.setSession(sessionID);
+      saveDraft(); sessionID = id || null; projectID = nextProject; draftProjectID = owner; draftSlot = slot;
+      refreshPending(); history.setSession(sessionID);
       delete loadFailures.history;
       running = !!(directory.get(sessionID) || {}).running;
       interactions.setSession(creatingSession() ? null : sessionID);
@@ -716,7 +740,8 @@
     async function ensureCommandSession(skipModel) {
       if (sessionID) return sessionID;
       if (!connected || commandPreparing || pending) throw new Error("会话正在准备中，请稍后重试。");
-      if (!projectID) throw new Error("默认工作区尚未就绪，请稍后重试。");
+      var projectIssue = draftProjectIssue();
+      if (projectIssue || !projectID) throw new Error(projectIssue || "默认工作区尚未就绪，请稍后重试。");
       var id = T.requestID(), project = projectID, revision = navigationRevision, slot = draftSlot;
       var preset = permissionState.selected, selection = modelSelection();
       commandPreparing = true; message = "正在准备会话…"; render();
@@ -860,7 +885,6 @@
       saveDraft();
       if (!sessionID) {
         var job = pending;
-        draftChoice = null;
         directory.upsert(job.sessionId, job.projectID);
         followPendingSession(job, { sessionID: null, revision: navigationRevision, follow: true });
         job.originDraft = false;
@@ -1025,23 +1049,18 @@
       }
       serviceConnected = nextServiceConnected;
       var activeChanged = active !== enabled;
-      var nextProject = draftProject();
-      if (projectInitialized && !sessionID && nextProject !== projectID) {
+      var nextProject = draftProject(draftProjectID);
+      if (!projectInitialized) {
+        projectInitialized = true;
+        history.setSession(null); loadDraft(); interactions.setSession(null);
+      }
+      if (!sessionID && nextProject !== projectID) {
         if (composing) {
           deferredUpdate = [nextPage, nextEmit, enabled, nextServiceConnected, workbenchDisabled, connections];
           if (!activeChanged) return;
         } else {
           moveDraftToProject(nextProject);
         }
-      } else if (!projectInitialized) {
-        navigationRevision++; sessionNavigation++;
-        projectID = nextProject;
-        sessionID = null; draftSlot = typeof saved.activeDraftSlot === "string" ? saved.activeDraftSlot : "new";
-        projectInitialized = true; refreshPending();
-        message = "";
-        running = false;
-        history.setSession(sessionID); delete loadFailures.history; loadDraft();
-        interactions.setSession(creatingSession() ? null : sessionID);
       }
       if (activeChanged) {
         flushPersist();
@@ -1141,6 +1160,7 @@
     });
     view.recover.addEventListener("click", function () {
       if (!history.failure()) {
+        if (draftProjectIssue()) { if (emit) emit("refresh", {}); return; }
         if (hasLoadFailure()) { retryLoading(); return; }
         if (pending && pending.requiresManualRecovery) { delete pending.requiresManualRecovery; persist(); }
         if (pending && pending.phase === "prompt" && !pending.error) reconcileJob(pending, 0);

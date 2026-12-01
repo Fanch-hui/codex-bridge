@@ -1,12 +1,15 @@
 #if os(Windows) || os(Linux)
   import BridgeIPC
+  import BridgeServiceAppCore
 
   extension WindowsAgentDefaultsModel {
     func modelCatalogScope(
       providerID: String, installationID: String?, projectID: String?
     ) -> ModelCatalogScope {
       ModelCatalogScope(
-        installationID: installationID, projectID: projectID,
+        installationID: installationID,
+        projectID: AgentModelCatalogResolver.usesWorkbenchProject(providerID: providerID)
+          ? projectID : nil,
         runtimeKey: providerID == "deepseek-harness-desktop" ? deepSeekDesktopModelScope : nil)
     }
 

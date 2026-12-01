@@ -9,10 +9,10 @@
   /// little-endian payload length, then the payload. Multiplexed frames prefix
   /// the payload with an 8-byte little-endian request tag so concurrent requests
   /// (such as long-polls and interactive RPCs) do not head-of-line block each other.
-  final class NamedPipeServiceTransport: ServiceRequestTransport, @unchecked Sendable {
+  final class NamedPipeServiceTransport: IPCReadDeadlineTransport, @unchecked Sendable {
     private struct PendingResponse {
       let state: NamedPipeConnectionState
-      let continuation: CheckedContinuation<Data, any Error>
+      let completion: IPCResponseCompletion
     }
 
     private let pipeName: String
@@ -55,18 +55,26 @@
     }
 
     func perform(_ data: Data) async throws -> Data {
+      try await perform(data, readResponseTimeout: nil)
+    }
+
+    func perform(_ data: Data, readResponseTimeout: TimeInterval?) async throws -> Data {
       let useMultiplexed = lock.withLock { multiplexingEnabled }
       do {
-        return try await performOnce(data, multiplexed: useMultiplexed)
+        return try await performOnce(
+          data, multiplexed: useMultiplexed, readResponseTimeout: readResponseTimeout)
       } catch BridgeServiceClientError.unavailable
         where useMultiplexed && lock.withLock({ !multiplexingEnabled && !multiplexedConfirmed })
         && ServiceMultiplexedFrame.allowsLegacyFallback(for: data)
       {
-        return try await performOnce(data, multiplexed: false)
+        return try await performOnce(
+          data, multiplexed: false, readResponseTimeout: readResponseTimeout)
       }
     }
 
-    private func performOnce(_ data: Data, multiplexed: Bool) async throws -> Data {
+    private func performOnce(
+      _ data: Data, multiplexed: Bool, readResponseTimeout: TimeInterval?
+    ) async throws -> Data {
       try await withCheckedThrowingContinuation { continuation in
         let state: NamedPipeConnectionState
         do {
@@ -75,6 +83,7 @@
           continuation.resume(throwing: BridgeServiceClientError.unavailable)
           return
         }
+        let completion = IPCResponseCompletion(continuation)
 
         var registered = false
         let frameKind: UInt8
@@ -101,7 +110,7 @@
             lock.lock()
             defer { lock.unlock() }
             guard !invalidated, currentState === state else { return false }
-            let entry = PendingResponse(state: state, continuation: continuation)
+            let entry = PendingResponse(state: state, completion: completion)
             if multiplexed {
               pendingTagged[allocatedTag] = entry
             } else {
@@ -110,11 +119,21 @@
             registered = true
             return true
           }
+          if let readResponseTimeout {
+            completion.scheduleTimeout(
+              after: readResponseTimeout, throwing: ServiceResponseTimeout()
+            ) {
+              [weak self] in
+              // FIFO replies must still consume their original position when they arrive late.
+              guard multiplexed, let self else { return }
+              _ = self.lock.withLock { self.pendingTagged.removeValue(forKey: allocatedTag) }
+            }
+          }
         } catch {
           if registered {
             retire(state, waitForReader: true)
           } else {
-            continuation.resume(throwing: BridgeServiceClientError.unavailable)
+            completion.resume(throwing: BridgeServiceClientError.unavailable)
           }
         }
       }
@@ -141,7 +160,7 @@
         retiringState.cancelAndClose(waitForReader: true)
       }
       for response in failed {
-        response.continuation.resume(throwing: BridgeServiceClientError.unavailable)
+        response.completion.resume(throwing: BridgeServiceClientError.unavailable)
       }
     }
 
@@ -247,7 +266,7 @@
         let index = pendingFIFO.firstIndex { $0.state === state && currentState === state }
         let response = index.map { pendingFIFO.remove(at: $0) }
         lock.unlock()
-        response?.continuation.resume(returning: frame.payload)
+        response?.completion.resume(returning: frame.payload)
       case ServiceFrameKind.multiplexedResponse:
         guard let (tag, body) = ServiceMultiplexedFrame.decode(frame.payload) else {
           state.cancelAndClose(waitForReader: false)
@@ -263,7 +282,7 @@
           response = nil
         }
         lock.unlock()
-        response?.continuation.resume(returning: body)
+        response?.completion.resume(returning: body)
       case ServiceFrameKind.streamPush:
         let handler: (@Sendable (Data) -> Void)? = lock.withLock {
           guard currentState === state, !invalidated else { return nil }
@@ -302,7 +321,7 @@
 
       state.cancelAndClose(waitForReader: waitForReader)
       for response in failedFIFO + failedTagged {
-        response.continuation.resume(throwing: BridgeServiceClientError.unavailable)
+        response.completion.resume(throwing: BridgeServiceClientError.unavailable)
       }
     }
   }

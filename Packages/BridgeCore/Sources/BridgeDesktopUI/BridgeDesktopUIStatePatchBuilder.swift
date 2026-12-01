@@ -154,6 +154,7 @@ public struct BridgeDesktopUIStatePatchBuilder: Sendable {
       && old.projects == new.projects
       && old.selectedProjectID == new.selectedProjectID
       && old.defaultProjectID == new.defaultProjectID
+      && old.projectListIssue == new.projectListIssue
       && old.permissionMode == new.permissionMode
       && old.permissionOptions == new.permissionOptions
       && old.selectedTaskID == new.selectedTaskID

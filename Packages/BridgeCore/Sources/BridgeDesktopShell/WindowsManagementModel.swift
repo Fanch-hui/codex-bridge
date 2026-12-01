@@ -33,6 +33,7 @@
     var agentSetupRequestGeneration = 0
     var agentOperationRevision = 0
     private var projectStatusText = "尚未加载项目。"
+    private var projectListIssue: String?
     private var agentStatusText = "尚未加载 Agent 目录。"
 
     init(
@@ -100,8 +101,19 @@
       guard !projectLoading else { return }
       projectLoading = true
       publishDisplay()
+      let result: Result<IPCProjectListResponse, any Error>
       do {
-        let snapshot = try await client.projectList()
+        result = .success(try await client.projectList())
+      } catch {
+        result = .failure(error)
+      }
+      projectLoading = false
+      applyProjectList(result)
+    }
+
+    func applyProjectList(_ result: Result<IPCProjectListResponse, any Error>) {
+      switch result {
+      case .success(let snapshot):
         projects = snapshot.projects
         projectPaths = snapshot.projectPaths ?? [:]
         projectRootChanges = snapshot.rootChanges ?? [:]
@@ -109,10 +121,11 @@
         connectionState = .connected
         reconcileProjectSelection()
         projectStatusText = "已加载 \(projects.count) 个项目。"
-      } catch {
+        projectListIssue = ProjectAgentPresentation.workbenchProjectIssue(snapshot)
+      case .failure(let error):
         projectStatusText = "项目读取失败：\(BridgeServiceErrorMessage.message(error))"
+        projectListIssue = projectStatusText
       }
-      projectLoading = false
       publishDisplay()
     }
 
@@ -232,7 +245,7 @@
         removeEnabled: projectActions && selectedProject != nil
           && selectedProjectID != defaultProjectID,
         statusText: projectStatusText,
-        projectItems: projectItems
+        projectItems: projectItems, projectListIssue: projectListIssue
       )
       let agentDisplay = WindowsAgentManagementDisplay(
         providerRows: providerPresentations.map(\.rowText),

@@ -7,20 +7,34 @@ public struct ServiceAgentSetupInstaller: ServiceAgentSetupInstalling {
   let io: any ServiceAgentSetupInstallIO
   let platform: ServiceAgentSetupInstallPlatform
   let sourceEnvironment: [String: String]
+  let claudeProbeDirectory: @Sendable () async throws -> String?
+  let claudeRegisteredNode: @Sendable (String) async throws -> String?
 
   public init() {
+    self.init(claudeProbeDirectory: { nil })
+  }
+
+  package init(
+    claudeProbeDirectory: @escaping @Sendable () async throws -> String?,
+    claudeRegisteredNode: @escaping @Sendable (String) async throws -> String? = { _ in nil }
+  ) {
     self.init(
       io: ServiceAgentSetupInstallSystemIO(), platform: .current,
-      environment: ProcessInfo.processInfo.environment)
+      environment: ProcessInfo.processInfo.environment, claudeProbeDirectory: claudeProbeDirectory,
+      claudeRegisteredNode: claudeRegisteredNode)
   }
 
   init(
     io: any ServiceAgentSetupInstallIO, platform: ServiceAgentSetupInstallPlatform,
-    environment: [String: String]
+    environment: [String: String],
+    claudeProbeDirectory: @escaping @Sendable () async throws -> String? = { nil },
+    claudeRegisteredNode: @escaping @Sendable (String) async throws -> String? = { _ in nil }
   ) {
     self.io = io
     self.platform = platform
     sourceEnvironment = environment
+    self.claudeProbeDirectory = claudeProbeDirectory
+    self.claudeRegisteredNode = claudeRegisteredNode
   }
 
   public func prepare(
@@ -119,9 +133,12 @@ public struct ServiceAgentSetupInstaller: ServiceAgentSetupInstalling {
     guard FileManager.default.fileExists(atPath: path) else { return nil }
     let entry = normalizeExisting(path, providerID: providerID, distribution: distribution)
     guard let entry else { return nil }
+    if providerID == .claudeCode {
+      return try await reuseClaude(entry, in: group, report: report)
+    }
     let isNode = ["js", "cjs", "mjs"].contains(
       URL(fileURLWithPath: entry).pathExtension.lowercased())
-    if !isNode, providerID != .qoder, providerID != .claudeCode {
+    if !isNode, providerID != .qoder {
       guard
         let output = try? await io.run(
           [entry, "--version"], cwd: group, environment: installEnvironment(in: group))
@@ -210,7 +227,7 @@ public struct ServiceAgentSetupInstaller: ServiceAgentSetupInstalling {
     return nil
   }
 
-  private func stagedInstall(
+  func stagedInstall(
     in group: URL, install: (URL) async throws -> ServiceAgentSetupRuntime
   ) async throws -> ServiceAgentSetupRuntime {
     let identifier = UUID().uuidString
@@ -239,7 +256,9 @@ public struct ServiceAgentSetupInstaller: ServiceAgentSetupInstalling {
     return published
   }
 
-  private func cachedRuntime(in group: URL, providerID: AgentProviderID) async throws
+  func cachedRuntime(
+    in group: URL, providerID: AgentProviderID, matchingExecutable: String? = nil
+  ) async throws
     -> ServiceAgentSetupRuntime?
   {
     let children = try FileManager.default.contentsOfDirectory(
@@ -253,12 +272,12 @@ public struct ServiceAgentSetupInstaller: ServiceAgentSetupInstalling {
         FileManager.default.fileExists(atPath: receipt.runtime.executablePath)
       else { continue }
       let runtime = receipt.runtime
+      if let matchingExecutable, !runtime.matchesExecutable(matchingExecutable) {
+        continue
+      }
       if providerID == .claudeCode {
-        guard let node = runtime.nodeExecutablePath,
-          let version = try? await io.run(
-            [node, "--version"], cwd: group, environment: installEnvironment(in: group, node: node)),
-          Self.nodeVersionSupported(version.trimmingCharacters(in: .whitespacesAndNewlines))
-        else { continue }
+        if try await canReuseCachedClaude(runtime, in: group) { return runtime }
+        continue
       }
       if providerID == .deepSeekHarness, let node = runtime.nodeExecutablePath {
         guard

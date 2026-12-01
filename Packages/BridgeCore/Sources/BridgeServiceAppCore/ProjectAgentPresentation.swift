@@ -4,6 +4,10 @@ import BridgeMCP
 /// Platform-neutral rows and details for the Windows project and Agent
 /// management surfaces. Mutations remain owned by BridgeServiceClient.
 public enum ProjectAgentPresentation {
+  public static func workbenchProjectIssue(_ snapshot: IPCProjectListResponse) -> String? {
+    snapshot.projects.isEmpty ? "后台未返回任何项目，默认工作区暂不可用。" : nil
+  }
+
   public struct ProjectItem: Equatable, Sendable {
     public let id: String
     public let rowText: String

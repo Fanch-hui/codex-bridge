@@ -10,6 +10,9 @@ extension ServiceExecutionCoordinator {
   }
 
   private static func agentStartFailureCode(_ error: Error) -> String {
+    if let diagnostic = error as? ClaudeLauncherDiagnostic {
+      return diagnostic.code
+    }
     if case AgentRuntimeError.capabilityUnavailable(.readOnlyExecution) = error {
       return "agent_read_only_unavailable"
     }

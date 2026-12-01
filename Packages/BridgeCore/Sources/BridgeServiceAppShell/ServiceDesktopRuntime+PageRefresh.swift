@@ -79,7 +79,7 @@ extension BridgeServiceAppModel {
     case .workbench:
       await refreshWorkbenchCollections(client: client)
     case .projects:
-      if let value = try? await client.projectList() { applyProjectSnapshot(value) }
+      await refreshProjectList(using: client)
       if let projectID = selectedProjectID,
         let value = try? await client.projectCommands(projectID: projectID)
       {
@@ -98,7 +98,7 @@ extension BridgeServiceAppModel {
 
   private func refreshOverviewCollections(client: any BridgeServiceClientProtocol) async {
     if isLightweightMode != false {
-      if let value = try? await client.projectList() { applyProjectSnapshot(value) }
+      await refreshProjectList(using: client)
       if let value = try? await client.pendingDirectApprovals() {
         applyDirectApprovalSnapshot(value)
       }
@@ -108,7 +108,7 @@ extension BridgeServiceAppModel {
       }
       return
     }
-    async let projectResult = try? await client.projectList()
+    async let projectRead: Void = refreshProjectList(using: client)
     async let agentResult = try? await client.agentCatalog()
     async let taskResult = try? await client.tasks(IPCTaskListRequest(limit: 200))
     async let approvalResult = try? await client.approvals(taskID: nil)
@@ -116,7 +116,7 @@ extension BridgeServiceAppModel {
     async let mcpResult = try? await client.mcpClients()
     async let cloudResult = try? await client.geminiCloudStatus()
     await refreshAgentSetups(client: client)
-    if let value = await projectResult { applyProjectSnapshot(value) }
+    await projectRead
     if let value = await agentResult { applyAgentCatalogSnapshot(value) }
     if let value = await taskResult { applyTaskSnapshot(value) }
     if let value = await approvalResult { applyApprovalSnapshot(value) }
@@ -127,11 +127,12 @@ extension BridgeServiceAppModel {
 
   private func refreshWorkbenchCollections(client: any BridgeServiceClientProtocol) async {
     guard isLightweightMode == false else { return }
-    async let projectResult = try? await client.projectList()
+    async let settingsRead: Void = workbenchSettingsController.refresh()
+    async let projectRead: Void = refreshProjectList(using: client)
     async let taskResult = try? await client.tasks(IPCTaskListRequest(limit: 200))
     async let approvalResult = try? await client.approvals(taskID: nil)
     async let directApprovalResult = try? await client.pendingDirectApprovals()
-    if let value = await projectResult { applyProjectSnapshot(value) }
+    _ = await (projectRead, settingsRead)
     if let value = await taskResult { applyTaskSnapshot(value) }
     if let value = await approvalResult { applyApprovalSnapshot(value) }
     if let value = await directApprovalResult { applyDirectApprovalSnapshot(value) }

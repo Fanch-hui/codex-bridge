@@ -292,6 +292,9 @@
     view.unavailable = S.node("div", "empty-state dsh-workbench-unavailable");
     view.unavailable.setAttribute("role", "status");
     view.unavailableTitle = S.node("h2"); view.unavailable.appendChild(view.unavailableTitle);
+    view.unavailableDetail = S.node("p"); view.unavailable.appendChild(view.unavailableDetail);
+    view.unavailableRetry = localButton("重试", function () { context.emit("refresh", {}); });
+    view.unavailable.appendChild(view.unavailableRetry);
     view.unavailableSettings = localButton("打开设置", function () {
       if (global.CodexBridgeDesktopSettingsPage) {
         global.CodexBridgeDesktopSettingsPage.openDetail("application", context.emit);
@@ -582,8 +585,18 @@
     var status = availability(state), available = workbenchAvailable(state);
     var embedded = development && available && !!view.embedded;
     view.unavailable.hidden = !development || available;
-    view.unavailableTitle.textContent = !status.loaded ? "正在读取工作台设置…"
-      : status.changing ? (status.enabled ? "正在关闭工作台…" : "正在开启工作台…") : "工作台已关闭";
+    var waitingForService = !status.loaded && !(state && state.serviceConnected);
+    var settingsError = !status.loaded && !waitingForService && state.settings && state.settings.workbenchSettingsError;
+    if (waitingForService) view.unavailableTitle.textContent = "正在等待后台服务…";
+    else if (settingsError) view.unavailableTitle.textContent = "工作台设置读取失败";
+    else if (!status.loaded) view.unavailableTitle.textContent = "正在读取工作台设置…";
+    else if (status.changing) view.unavailableTitle.textContent = status.enabled ? "正在关闭工作台…" : "正在开启工作台…";
+    else view.unavailableTitle.textContent = "工作台已关闭";
+    view.unavailableDetail.textContent = settingsError || "";
+    view.unavailableDetail.hidden = !settingsError;
+    view.unavailableRetry.hidden = !waitingForService && !settingsError;
+    view.unavailableRetry.disabled = !!(state && state.isRefreshing);
+    view.unavailableRetry.textContent = waitingForService ? "重新连接" : "重试读取设置";
     view.unavailableSettings.hidden = !status.loaded || status.changing;
     view.searchSessions.hidden = !embedded;
     document.getElementById("collaboration-workbench").hidden = development;

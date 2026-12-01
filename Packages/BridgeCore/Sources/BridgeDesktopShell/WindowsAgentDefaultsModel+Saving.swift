@@ -105,7 +105,10 @@
         }
       }
 
-      let projectID = workbenchProjectID
+      let projectID = modelCatalogScope(
+        providerID: providerID, installationID: installation?.installationID,
+        projectID: workbenchProjectID
+      ).projectID
       let persisted: IPCAgentModelDefaultResponse
       do {
         persisted = try await client.setAgentDefaults(

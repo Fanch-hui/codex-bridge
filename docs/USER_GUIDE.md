@@ -127,6 +127,8 @@ Bridge 在每次启动 Codex 时按当前系统信息重新发现，安装 Codex
 3. 连接成功后，在详情页「默认设置」或「设置 → 账户与模型」中刷新并选择默认模型、推理强度与任务权限（支持只读与完整权限）。
 4. 任务通过官方 `claude` CLI 与受校验的内置官方 Agent SDK 宿主执行，原生会话与项目、安装及认证配置绑定。本机发起的会话在工作台续写，聊天客户端发起的任务在网页工作台续写。
 
+已登记的自定义 Claude Code 启动器可用退出状态 `78` 报告运行环境故障：把 `CODEX_BRIDGE_CLAUDE_LAUNCHER 1 <code>` 写为 stderr 最后一行并以换行结束。支持 `operator_stopped`、`generation_mismatch`、`lease_unavailable`、`lease_timeout`、`lease_lost` 和 `output_stalled`。Bridge 只显示固定代码对应的提示，并优先保留 SDK 给出的明确错误。
+
 ### DeepSeek Harness 与 DSH 桌面
 
 DSH 在「连接」列表中分为两个独立入口：

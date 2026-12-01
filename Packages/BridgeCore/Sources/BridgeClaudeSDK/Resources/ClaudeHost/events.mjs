@@ -1,6 +1,30 @@
 import { createHash } from 'node:crypto';
 import { bounded, deadline, identifier, requireValue } from './validation.mjs';
 
+const resultSummaryLimit = 16000;
+
+export function clipResultSummary(text, limit = resultSummaryLimit) {
+  if (text.length <= limit) return text;
+  const last = text.charCodeAt(limit - 1);
+  const endsWithHighSurrogate = last >= 0xD800 && last <= 0xDBFF;
+  return text.slice(0, endsWithHighSurrogate ? limit - 1 : limit);
+}
+
+function completedText(message) {
+  if (message.stop_reason !== 'end_turn') return '';
+  let text = '';
+  for (const block of message.content) {
+    if (block.type !== 'text' || typeof block.text !== 'string' || !block.text.trim()) continue;
+    const separator = text ? '\n\n' : '';
+    const remaining = resultSummaryLimit - text.length - separator.length;
+    if (remaining <= 0) break;
+    const part = clipResultSummary(block.text, remaining);
+    if (!part) break;
+    text += separator + part;
+  }
+  return text;
+}
+
 function argumentDisplay(value) {
   const content = JSON.stringify(value ?? null);
   return Buffer.byteLength(content) > 60000 ? '[工具参数过长，已省略展示]' : content;
@@ -12,7 +36,9 @@ export class MessageProjection {
     this.locationForTool = locationForTool;
     this.streamSequence = 0; this.messageSequence = 0; this.seenMessages = new Set();
     this.childrenSettled = null;
+    this.resetTurnResult();
   }
+  resetTurnResult() { this.completedMainText = ''; }
   async message(value) {
     if (value.type === 'stream_event') return this.partial(value);
     if (value.type === 'assistant') return this.assistant(value);
@@ -23,6 +49,7 @@ export class MessageProjection {
     const event = value.event;
     const parent = value.parent_tool_use_id ?? 'main';
     if (event?.type === 'message_start') {
+      if (value.parent_tool_use_id == null) this.resetTurnResult();
       const streams = this.streams.get(parent) ?? [];
       if (streams.length >= 128) streams.shift();
       streams.push({ id: identifier(event.message.id, 180), sequence: ++this.streamSequence, blocks: new Map() });
@@ -73,6 +100,9 @@ export class MessageProjection {
     }
     const parent = value.parent_tool_use_id ?? 'main';
     const messageID = identifier(value.message.id ?? value.uuid, 180);
+    if (value.parent_tool_use_id == null) {
+      this.completedMainText = value.isApiErrorMessage ? '' : completedText(value.message);
+    }
     const fallback = value.uuid ?? String(++this.messageSequence);
     value.message.content.forEach((block, index) => {
       const matched = this.matchBlock(parent, messageID, block);

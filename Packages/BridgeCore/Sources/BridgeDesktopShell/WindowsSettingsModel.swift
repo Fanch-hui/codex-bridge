@@ -318,6 +318,7 @@
         modelOptions: modelOptions,
         workbenchEnabled: workbenchSettingsController.state.enabled ?? true,
         workbenchSettingsLoaded: workbenchSettingsController.state.enabled != nil,
+        workbenchSettingsError: workbenchSettingsController.state.errorMessage,
         canChangeWorkbench: connectionState == .connected
           && workbenchSettingsController.state.enabled != nil
           && !workbenchSettingsController.state.isChanging,

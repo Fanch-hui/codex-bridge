@@ -1,3 +1,4 @@
+import BridgeAgentCore
 import BridgeMCP
 import BridgeSecurity
 import Foundation
@@ -9,7 +10,11 @@ public struct TaskFailurePresentation: Equatable, Sendable {
 
   public static func failure(for task: MCPServiceTaskSnapshot) -> Self? {
     guard task.status == "failed" else { return nil }
-    let guidance = guidanceByCode[task.failureCode ?? ""]
+    let code = task.failureCode ?? ""
+    let launcher = ClaudeLauncherDiagnostic(failureCode: code)
+    let guidance =
+      launcher.map { Guidance(reason: $0.reason, nextAction: $0.nextAction) }
+      ?? guidanceByCode[code]
     let summary = task.resultSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
     return Self(
       reason: guidance?.reason ?? "任务失败，具体原因未识别。",

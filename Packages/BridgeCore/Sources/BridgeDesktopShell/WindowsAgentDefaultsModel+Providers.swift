@@ -57,10 +57,15 @@
       do {
         await saveTasks[providerID]?.value
         guard modelRefreshGenerations[providerID] == generation else { return }
-        let projectList = try await client.projectList()
-        guard modelRefreshGenerations[providerID] == generation else { return }
-        let projectID = contextProjectID(in: projectList)
-        workbenchProjectID = projectID
+        let projectID: String?
+        if AgentModelCatalogResolver.usesWorkbenchProject(providerID: providerID) {
+          let projectList = try await client.projectList()
+          guard modelRefreshGenerations[providerID] == generation else { return }
+          projectID = contextProjectID(in: projectList)
+          workbenchProjectID = projectID
+        } else {
+          projectID = nil
+        }
         let cached =
           forceRefresh
           ? nil

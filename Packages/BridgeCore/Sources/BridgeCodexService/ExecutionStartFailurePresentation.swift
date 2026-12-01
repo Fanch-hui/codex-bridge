@@ -5,6 +5,9 @@ import Foundation
 
 enum ExecutionStartFailurePresentation {
   static func summary(_ error: any Error, provider: String) -> String {
+    if let diagnostic = error as? ClaudeLauncherDiagnostic {
+      return diagnostic.localizedDescription
+    }
     let reason =
       executionReason(error) ?? agentReason(error) ?? rpcReason(error)
       ?? "执行器未能启动任务，具体原因未识别。请查看诊断并检查连接状态。"

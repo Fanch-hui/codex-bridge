@@ -16,7 +16,7 @@ package struct ServiceAgentSetupDependencies: Sendable {
       async
       throws -> ServiceAgentSetupVerification
   let login:
-    @Sendable (IPCAgentSetupRequest, ServiceAgentSetupRuntime) throws
+    @Sendable (IPCAgentSetupRequest, ServiceAgentSetupRuntime) async throws
       -> IPCAgentSetupLoginCommand?
   let probeLogin: @Sendable (IPCAgentSetupRequest, ServiceAgentSetupRuntime) async throws -> Bool?
 
@@ -29,7 +29,7 @@ package struct ServiceAgentSetupDependencies: Sendable {
         IPCAgentSetupRequest, ServiceAgentSetupRuntime, IPCAgentSetupContinueRequest?
       ) async throws -> ServiceAgentSetupVerification,
     login:
-      @escaping @Sendable (IPCAgentSetupRequest, ServiceAgentSetupRuntime) throws
+      @escaping @Sendable (IPCAgentSetupRequest, ServiceAgentSetupRuntime) async throws
       -> IPCAgentSetupLoginCommand?,
     probeLogin:
       @escaping @Sendable (IPCAgentSetupRequest, ServiceAgentSetupRuntime) async throws
@@ -86,13 +86,19 @@ package actor ServiceAgentSetupCoordinator {
     self.operations = Self.restore(from: cacheURL)
   }
 
-  package func snapshots() -> [IPCAgentSetupState] {
-    operations.values.map(\.snapshot).sorted {
+  package func snapshots() async -> [IPCAgentSetupState] {
+    var snapshots: [IPCAgentSetupState] = []
+    for id in Array(operations.keys) {
+      if let snapshot = await snapshotForDisplay(id) {
+        snapshots.append(snapshot)
+      }
+    }
+    return snapshots.sorted {
       ($0.providerID, $0.distribution ?? "") < ($1.providerID, $1.distribution ?? "")
     }
   }
 
-  package func begin(_ request: IPCAgentSetupRequest) throws -> IPCAgentSetupState {
+  package func begin(_ request: IPCAgentSetupRequest) async throws -> IPCAgentSetupState {
     try Self.validate(request)
     guard !stopped else { throw CancellationError() }
     if let previous = operations.values.first(where: {
@@ -101,7 +107,7 @@ package actor ServiceAgentSetupCoordinator {
     }) {
       let id = previous.snapshot.operationID
       if workers[id] != nil || previous.snapshot.state == "needs_user_action" {
-        return previous.snapshot
+        return await snapshotForDisplay(id) ?? previous.snapshot
       }
       operations.removeValue(forKey: id)
     }
@@ -216,6 +222,9 @@ package actor ServiceAgentSetupCoordinator {
     var result: [String: Operation] = [:]
     for var operation in saved {
       guard (try? validate(operation.request)) != nil else { continue }
+      if operation.request.providerID == AgentProviderID.claudeCode.rawValue {
+        operation.snapshot.loginCommand = nil
+      }
       if operation.snapshot.isRunning {
         operation.snapshot.state = "interrupted"
         operation.snapshot.message = "配置已中断，请重新开始。"

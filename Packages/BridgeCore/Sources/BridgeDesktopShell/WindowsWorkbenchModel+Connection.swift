@@ -74,6 +74,7 @@
         guard isCurrentConnection(requestGeneration) else { return false }
         didHandshake = true
         serviceStatus = status
+        let wasInFullMode = isLightweightMode == false
         applyServiceStatusMode(status)
         var gatewayFailure: String?
         if isLightweightMode == nil {
@@ -88,20 +89,14 @@
             gatewayFailure = "读取运行模式失败：\(BridgeServiceErrorMessage.message(error))"
           }
         }
+        guard isCurrentConnection(requestGeneration) else { return didHandshake }
         connectionState = .connected
-        do {
-          let snapshot = try await client.projectList()
-          guard isCurrentConnection(requestGeneration) else { return didHandshake }
-          if projects != snapshot.projects {
-            projects = snapshot.projects
-          }
-          defaultProjectID = snapshot.defaultProjectID
-          projectLoadError = nil
-        } catch {
-          guard isCurrentConnection(requestGeneration) else { return didHandshake }
-          projectLoadError = "项目查询失败：\(BridgeServiceErrorMessage.message(error))"
-        }
-        reconcileProjectContext()
+        scheduleDeferredConnectionWork(
+          generation: requestGeneration,
+          notifyOnConnect: notifyOnConnect || (!wasInFullMode && isLightweightMode == false)
+        )
+        await refreshWorkbenchProjects()
+        guard isCurrentConnection(requestGeneration) else { return didHandshake }
         if let mode = status.workbenchPermissionMode,
           BridgeDesktopWorkbenchPermissionMode(rawValue: mode) != nil
         {
@@ -113,10 +108,6 @@
           return didHandshake
         }
         startTaskPolling()
-        scheduleDeferredConnectionWork(
-          generation: requestGeneration,
-          notifyOnConnect: notifyOnConnect
-        )
         startServiceChangeSubscription(generation: requestGeneration)
       } catch {
         guard isCurrentConnection(requestGeneration) else { return didHandshake }
@@ -204,7 +195,7 @@
     }
 
     private func isCurrentConnection(_ generation: UInt64) -> Bool {
-      !isShuttingDown && connectionGeneration == generation
+      !Task.isCancelled && !isShuttingDown && connectionGeneration == generation
     }
 
     private func startServiceChangeSubscription(generation: UInt64) {
@@ -370,6 +361,7 @@
       deferredCatalogTask = nil
       errorMessage = message
       connectionState = .unavailable
+      onDisconnected?()
       publishDisplay()
     }
   }

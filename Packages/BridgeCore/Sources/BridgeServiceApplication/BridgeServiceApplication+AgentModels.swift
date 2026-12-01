@@ -9,11 +9,22 @@ extension BridgeServiceApplication {
     forceRefresh: Bool,
     deadline: ContinuousClock.Instant
   ) async throws -> MCPAgentModelList {
+    try Self.checkDeadline(deadline)
+    let selectedProjectID: String
+    if let projectID {
+      selectedProjectID = projectID
+    } else {
+      guard let defaultProjectID = try await defaultWorkspaceProjectID() else {
+        throw BridgeMCPQueryError.projectNotFound
+      }
+      selectedProjectID = defaultProjectID
+    }
+
     let models: [ServiceAgentModelListItem]
     do {
       models = try await serviceListAgentModels(
         installationID: AgentInstallationID(rawValue: installationID),
-        projectID: projectID,
+        projectID: selectedProjectID,
         modelID: modelID,
         useStoredDefault: false,
         forceRefresh: forceRefresh,

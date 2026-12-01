@@ -391,6 +391,9 @@ extension BridgeServiceAppModel {
     cancelDeepSeekDesktopPairing()
     codexModelCatalogRequests.invalidate()
     workbenchSettingsController.invalidate()
+    projectReadGeneration &+= 1
+    isReadingProjects = false
+    projectListIssue = nil
     stateChangesTask?.cancel()
     stateChangesTask = nil
     let current = client

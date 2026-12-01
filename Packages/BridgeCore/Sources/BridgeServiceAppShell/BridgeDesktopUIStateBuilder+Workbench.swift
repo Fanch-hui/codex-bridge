@@ -29,6 +29,7 @@ extension BridgeDesktopUIStateBuilder {
       },
       selectedProjectID: model.selectedProjectID,
       defaultProjectID: model.defaultProjectID,
+      projectListIssue: model.projectListIssue,
       permissionMode: model.workbenchPermissionMode,
       permissionOptions: permissionOptions,
       tasks: taskRows,

@@ -1,10 +1,10 @@
 #if os(Linux)
   import Foundation
 
-  public final class LinuxSocketServiceTransport: ServiceRequestTransport, @unchecked Sendable {
+  public final class LinuxSocketServiceTransport: IPCReadDeadlineTransport, @unchecked Sendable {
     private struct Pending {
       let channel: LinuxSocketChannel
-      let continuation: CheckedContinuation<Data, any Error>
+      let completion: IPCResponseCompletion
     }
 
     private let path: String
@@ -31,18 +31,26 @@
     }
 
     public func perform(_ data: Data) async throws -> Data {
+      try await perform(data, readResponseTimeout: nil)
+    }
+
+    func perform(_ data: Data, readResponseTimeout: TimeInterval?) async throws -> Data {
       let useMultiplexed = lock.withLock { multiplexingEnabled }
       do {
-        return try await performOnce(data, multiplexed: useMultiplexed)
+        return try await performOnce(
+          data, multiplexed: useMultiplexed, readResponseTimeout: readResponseTimeout)
       } catch BridgeServiceClientError.unavailable
         where useMultiplexed && lock.withLock({ !multiplexingEnabled && !multiplexedConfirmed })
         && ServiceMultiplexedFrame.allowsLegacyFallback(for: data)
       {
-        return try await performOnce(data, multiplexed: false)
+        return try await performOnce(
+          data, multiplexed: false, readResponseTimeout: readResponseTimeout)
       }
     }
 
-    private func performOnce(_ data: Data, multiplexed: Bool) async throws -> Data {
+    private func performOnce(
+      _ data: Data, multiplexed: Bool, readResponseTimeout: TimeInterval?
+    ) async throws -> Data {
       try await withCheckedThrowingContinuation { continuation in
         let active: LinuxSocketChannel
         do {
@@ -51,6 +59,7 @@
           continuation.resume(throwing: BridgeServiceClientError.unavailable)
           return
         }
+        let completion = IPCResponseCompletion(continuation)
         var registered = false
         let frameKind: UInt8
         let wirePayload: Data
@@ -73,7 +82,7 @@
           try active.writeFrame(kind: frameKind, payload: wirePayload) {
             try lock.withLock {
               guard !invalidated, channel === active else { throw LinuxSocketError.closed }
-              let entry = Pending(channel: active, continuation: continuation)
+              let entry = Pending(channel: active, completion: completion)
               if multiplexed {
                 pendingTagged[allocatedTag] = entry
               } else {
@@ -82,11 +91,21 @@
               registered = true
             }
           }
+          if let readResponseTimeout {
+            completion.scheduleTimeout(
+              after: readResponseTimeout, throwing: ServiceResponseTimeout()
+            ) {
+              [weak self] in
+              // FIFO replies must still consume their original position when they arrive late.
+              guard multiplexed, let self else { return }
+              _ = self.lock.withLock { self.pendingTagged.removeValue(forKey: allocatedTag) }
+            }
+          }
         } catch {
           if registered {
             retire(active)
           } else {
-            continuation.resume(throwing: BridgeServiceClientError.unavailable)
+            completion.resume(throwing: BridgeServiceClientError.unavailable)
           }
         }
       }
@@ -132,7 +151,7 @@
             }
             return pendingFIFO.remove(at: index)
           }
-          response?.continuation.resume(returning: frame.payload)
+          response?.completion.resume(returning: frame.payload)
         case ServiceFrameKind.multiplexedResponse:
           guard let (tag, body) = ServiceMultiplexedFrame.decode(frame.payload) else { return }
           let response = lock.withLock { () -> Pending? in
@@ -141,7 +160,7 @@
             else { return nil }
             return pendingTagged.removeValue(forKey: tag)
           }
-          response?.continuation.resume(returning: body)
+          response?.completion.resume(returning: body)
         case ServiceFrameKind.streamPush:
           let callback = lock.withLock { channel === active ? handler : nil }
           callback?(frame.payload)
@@ -170,7 +189,7 @@
       }
       active.close()
       for response in failed {
-        response.continuation.resume(throwing: BridgeServiceClientError.unavailable)
+        response.completion.resume(throwing: BridgeServiceClientError.unavailable)
       }
     }
   }

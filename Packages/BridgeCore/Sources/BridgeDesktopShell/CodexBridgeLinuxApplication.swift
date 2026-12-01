@@ -17,22 +17,7 @@
         return
       }
       updateBrowserMemoryPolicy(model: model)
-      model.onConnected = { [weak model, weak management, weak auxiliary] in
-        guard let model, !model.isShuttingDown, let management, let auxiliary else { return }
-        await management.refreshProjects()
-        guard !model.isShuttingDown else { return }
-        Task(priority: .utility) {
-          await auxiliary.connections.refresh()
-          guard !model.isShuttingDown, model.isLightweightMode == false else { return }
-          await management.refreshAgents()
-          guard !model.isShuttingDown else { return }
-          await auxiliary.agentDefaults.refresh()
-        }
-        guard model.isLightweightMode == false else { return }
-        if selectedPage != .overview {
-          refresh(page: selectedPage, model: model, management: management, auxiliary: auxiliary)
-        }
-      }
+      observeConnection(model: model, management: management, auxiliary: auxiliary)
       startAppUpdateCheck(model: model)
       startMessageCenter()
       Task { await model.startServiceAndConnect() }

@@ -10,6 +10,7 @@
     let removeEnabled: Bool
     let statusText: String
     var projectItems: [BridgeDesktopProjectRow] = []
+    var projectListIssue: String?
   }
 
   struct WindowsAgentManagementDisplay: Equatable, Sendable {

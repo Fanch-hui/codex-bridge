@@ -177,6 +177,7 @@ public struct BridgeDesktopWorkbenchState: Codable, Equatable, Sendable {
   public let selectedProjectID: String?
   /// Bridge-managed default workspace; new conversations use it when no project is chosen.
   public let defaultProjectID: String?
+  public let projectListIssue: String?
   public let permissionMode: String
   public let permissionOptions: [BridgeDesktopChoice]
   public let taskHistorySearch: BridgeDesktopTaskHistorySearchState?
@@ -206,6 +207,7 @@ public struct BridgeDesktopWorkbenchState: Codable, Equatable, Sendable {
     projects: [BridgeDesktopChoice] = [],
     selectedProjectID: String? = nil,
     defaultProjectID: String? = nil,
+    projectListIssue: String? = nil,
     permissionMode: String = "full",
     permissionOptions: [BridgeDesktopChoice] = [],
     tasks: [BridgeDesktopTaskRow] = [],
@@ -233,6 +235,7 @@ public struct BridgeDesktopWorkbenchState: Codable, Equatable, Sendable {
     self.projects = projects
     self.selectedProjectID = selectedProjectID
     self.defaultProjectID = defaultProjectID
+    self.projectListIssue = projectListIssue
     self.permissionMode = permissionMode
     self.permissionOptions = permissionOptions
     self.tasks = tasks

@@ -19,9 +19,7 @@ extension BridgeServiceAppModel {
     let managementVisible =
       includeCatalog || includeProjectResources || includeSettings
       || navigation == .settings || navigation == .connections || preferencesWindowIsVisible
-    if let projects = await optional({ try await client.projectList() }) {
-      applyProjectSnapshot(projects)
-    }
+    await refreshProjectList(using: client)
     let directConfigurationResult = await optional(when: managementVisible) {
       try await client.directConfiguration()
     }
@@ -121,7 +119,25 @@ extension BridgeServiceAppModel {
     scheduleServiceUpgradeIfNeeded()
   }
 
+  func refreshProjectList(using client: any BridgeServiceClientProtocol) async {
+    guard !isReadingProjects else { return }
+    isReadingProjects = true
+    let generation = projectReadGeneration
+    defer { if generation == projectReadGeneration { isReadingProjects = false } }
+    do {
+      let snapshot = try await client.projectList()
+      guard generation == projectReadGeneration else { return }
+      applyProjectSnapshot(snapshot)
+    } catch {
+      guard generation == projectReadGeneration else { return }
+      let issue = "项目查询失败：\(Self.message(error))"
+      if projectListIssue != issue { projectListIssue = issue }
+    }
+  }
+
   func applyProjectSnapshot(_ snapshot: IPCProjectListResponse) {
+    let issue = ProjectAgentPresentation.workbenchProjectIssue(snapshot)
+    if projectListIssue != issue { projectListIssue = issue }
     let value = snapshot.projects
     let paths = snapshot.projectPaths ?? [:]
     if projectPaths != paths { projectPaths = paths }

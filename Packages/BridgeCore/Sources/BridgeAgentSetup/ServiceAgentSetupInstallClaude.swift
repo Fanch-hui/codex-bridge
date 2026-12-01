@@ -2,6 +2,92 @@ import BridgeAgentCore
 import Foundation
 
 extension ServiceAgentSetupInstaller {
+  func reuseClaude(
+    _ executable: String, in group: URL, report: @escaping @Sendable (String) async -> Void
+  ) async throws -> ServiceAgentSetupRuntime {
+    let registeredNode = try await claudeRegisteredNode(executable)
+    if registeredNode == nil,
+      let cached = try await cachedRuntime(
+        in: group, providerID: .claudeCode, matchingExecutable: executable)
+    {
+      return cached
+    }
+    let project = try await validatedClaudeProbeProject()
+    let node: String?
+    if let registeredNode {
+      guard await supportsNode(at: registeredNode, cwd: group) else {
+        try Task.checkCancellation()
+        throw ServiceAgentSetupInstallError.commandFailed(
+          "已登记的 Node 运行时不可用，请重新登记 Claude Code 安装。")
+      }
+      node = registeredNode
+    } else {
+      node = await reusableNode(near: executable, cwd: group)
+    }
+    if let node {
+      let version = try await probeExistingClaude(
+        executable, node: node, project: project, installDirectory: group)
+      return ServiceAgentSetupRuntime(
+        executablePath: executable, nodeExecutablePath: node, version: version,
+        installationDirectory: URL(fileURLWithPath: executable).deletingLastPathComponent().path)
+    }
+    try Task.checkCancellation()
+    await report("补齐 Node 运行依赖")
+    return try await stagedInstall(in: group) { stage in
+      let node = try await installNode(in: stage)
+      let version = try await probeExistingClaude(
+        executable, node: node, project: project, installDirectory: stage)
+      return ServiceAgentSetupRuntime(
+        executablePath: executable, nodeExecutablePath: node, version: version,
+        installationDirectory: stage.path)
+    }
+  }
+
+  func canReuseCachedClaude(_ runtime: ServiceAgentSetupRuntime, in group: URL) async throws -> Bool
+  {
+    guard let node = runtime.nodeExecutablePath, FileManager.default.fileExists(atPath: node),
+      await supportsNode(at: node, cwd: group)
+    else {
+      try Task.checkCancellation()
+      return false
+    }
+    let launcher = versionArguments(executable: runtime.executablePath, node: node)[0]
+    guard AgentExecutableResolver(environment: sourceEnvironment).resolve(launcher) != nil else {
+      return false
+    }
+    let project = try await validatedClaudeProbeProject()
+    do {
+      _ = try await probeExistingClaude(
+        runtime.executablePath, node: node, project: project, installDirectory: group)
+      return true
+    } catch ServiceAgentSetupInstallError.commandFailed {
+      try Task.checkCancellation()
+      return false
+    }
+  }
+
+  private func validatedClaudeProbeProject() async throws -> URL? {
+    do {
+      return try await claudeProbeDirectory().map { URL(fileURLWithPath: $0, isDirectory: true) }
+    } catch AgentRuntimeError.invalidRequest("claude.probe_project_unavailable") {
+      throw ServiceAgentSetupInstallError.claudeProbeProjectUnavailable
+    }
+  }
+
+  private func probeExistingClaude(
+    _ executable: String, node: String, project: URL?, installDirectory: URL
+  ) async throws -> String {
+    do {
+      return try await io.run(
+        versionArguments(executable: executable, node: node), cwd: project ?? installDirectory,
+        environment: installEnvironment(in: installDirectory, node: node)
+      ).trimmingCharacters(in: .whitespacesAndNewlines)
+    } catch ServiceAgentSetupInstallError.commandFailed(_, let diagnosticCode) where project != nil
+    {
+      throw ServiceAgentSetupInstallError.claudeVersionProbeFailed(diagnosticCode: diagnosticCode)
+    }
+  }
+
   func installClaudeBinary(in directory: URL) async throws -> ServiceAgentSetupRuntime {
     let name = "@anthropic-ai/claude-code"
     let metadata = try await object(

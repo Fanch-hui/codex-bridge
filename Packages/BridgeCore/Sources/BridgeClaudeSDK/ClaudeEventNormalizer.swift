@@ -83,6 +83,9 @@ struct ClaudeEventNormalizer {
     case "failed":
       let code = value["code"]?.stringValue ?? "execution_failed"
       guard code.utf8.count <= 128 else { throw ACPError.invalidMessage }
+      if let diagnostic = ClaudeLauncherDiagnostic(rawValue: code) {
+        return .failed(code: diagnostic.code, summary: diagnostic.localizedDescription)
+      }
       if code == "authentication_required" {
         return .failed(
           code: "claude_" + code,

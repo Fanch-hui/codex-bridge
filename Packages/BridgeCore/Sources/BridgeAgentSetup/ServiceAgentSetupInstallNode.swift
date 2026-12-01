@@ -97,15 +97,19 @@ extension ServiceAgentSetupInstaller {
     }
     var seen = Set<String>()
     for candidate in candidates where seen.insert(candidate).inserted {
-      guard
-        let output = try? await io.run(
-          [candidate, "--version"], cwd: cwd,
-          environment: installEnvironment(in: cwd, node: candidate)),
-        Self.nodeVersionSupported(
-          output.trimmingCharacters(in: .whitespacesAndNewlines), requirement: requirement)
-      else { continue }
-      return candidate
+      if await supportsNode(at: candidate, cwd: cwd, requirement: requirement) { return candidate }
     }
     return nil
+  }
+
+  func supportsNode(
+    at path: String, cwd: URL, requirement: DeepSeekHarnessNodeRequirement? = nil
+  ) async -> Bool {
+    guard
+      let output = try? await io.run(
+        [path, "--version"], cwd: cwd, environment: installEnvironment(in: cwd, node: path))
+    else { return false }
+    return Self.nodeVersionSupported(
+      output.trimmingCharacters(in: .whitespacesAndNewlines), requirement: requirement)
   }
 }

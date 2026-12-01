@@ -25,24 +25,7 @@
         model.onSkillsMutated = { [weak auxiliary] in
           await auxiliary?.workspace.loadSelectedWorkspace()
         }
-        model.onConnected = { [weak model, weak management, weak auxiliary] in
-          guard let model, !model.isShuttingDown,
-            let management, let auxiliary
-          else { return }
-          await management.refreshProjects()
-          guard !model.isShuttingDown else { return }
-          Task(priority: .utility) {
-            await auxiliary.connections.refresh()
-            guard !model.isShuttingDown, model.isLightweightMode == false else { return }
-            await management.refreshAgents()
-            guard !model.isShuttingDown else { return }
-            await auxiliary.agentDefaults.refresh()
-          }
-          guard model.isLightweightMode == false else { return }
-          if selectedPage != .overview {
-            refresh(page: selectedPage, model: model, management: management, auxiliary: auxiliary)
-          }
-        }
+        observeConnection(model: model, management: management, auxiliary: auxiliary)
         let ui = WindowsUIThread.shared
         guard
           ui.start(),
@@ -91,6 +74,33 @@
       }
 
     #endif
+
+    static func observeConnection(
+      model: WindowsWorkbenchModel,
+      management: WindowsManagementModel,
+      auxiliary: WindowsAuxiliaryRuntime
+    ) {
+      model.onDisconnected = { [weak auxiliary] in
+        auxiliary?.settings.workbenchSettingsController.invalidate()
+      }
+      model.onProjectList = { [weak management] result in management?.applyProjectList(result) }
+      model.onConnected = { [weak model, weak management, weak auxiliary] in
+        guard let model, !model.isShuttingDown, let management, let auxiliary else { return }
+        Task(priority: .utility) {
+          await auxiliary.connections.refresh()
+          guard !model.isShuttingDown, model.isLightweightMode == false else { return }
+          await management.refreshAgents()
+          guard !model.isShuttingDown else { return }
+          await auxiliary.agentDefaults.refresh()
+        }
+        guard model.isLightweightMode == false else { return }
+        await auxiliary.settings.workbenchSettingsController.refresh()
+        guard !model.isShuttingDown, selectedPage != .overview, selectedPage != .workbench else {
+          return
+        }
+        refresh(page: selectedPage, model: model, management: management, auxiliary: auxiliary)
+      }
+    }
 
     static func run(
       _ command: MainWindowCommand,
@@ -175,7 +185,12 @@
         }
       case .workbench:
         guard fullMode else { return }
-        Task { await model.refreshSelectedTask() }
+        Task {
+          async let projects: Void = model.refreshWorkbenchProjects()
+          async let settings: Void = auxiliary.settings.workbenchSettingsController.refresh()
+          await model.refreshSelectedTask()
+          _ = await (projects, settings)
+        }
       case .projects:
         Task { await management.refreshProjects() }
         Task { await auxiliary.workspace.refresh() }

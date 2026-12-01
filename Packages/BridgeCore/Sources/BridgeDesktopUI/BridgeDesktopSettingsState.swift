@@ -208,6 +208,7 @@ public struct BridgeDesktopSettingsState: Codable, Equatable, Sendable {
   public let nativePermissionPolicy: BridgeDesktopNativePermissionState?
   public let workbenchEnabled: Bool?
   public let workbenchSettingsLoaded: Bool?
+  public let workbenchSettingsError: String?
   public let canChangeWorkbench: Bool?
   public let isChangingWorkbench: Bool?
   public let keepServiceRunningAfterExit: Bool
@@ -252,6 +253,7 @@ public struct BridgeDesktopSettingsState: Codable, Equatable, Sendable {
     nativePermissionPolicy: BridgeDesktopNativePermissionState? = nil,
     workbenchEnabled: Bool = true,
     workbenchSettingsLoaded: Bool = true,
+    workbenchSettingsError: String? = nil,
     canChangeWorkbench: Bool = false,
     isChangingWorkbench: Bool = false,
     keepServiceRunningAfterExit: Bool = true,
@@ -295,6 +297,7 @@ public struct BridgeDesktopSettingsState: Codable, Equatable, Sendable {
     self.nativePermissionPolicy = nativePermissionPolicy
     self.workbenchEnabled = workbenchEnabled
     self.workbenchSettingsLoaded = workbenchSettingsLoaded
+    self.workbenchSettingsError = workbenchSettingsError
     self.canChangeWorkbench = canChangeWorkbench
     self.isChangingWorkbench = isChangingWorkbench
     self.keepServiceRunningAfterExit = keepServiceRunningAfterExit
