@@ -5,7 +5,7 @@
   function create(actions) {
     var currentAuth = {};
     var root = S.node("div", "dsh-welcome"), content = S.node("div", "dsh-welcome-content");
-    var mark = S.node("div", "dsh-welcome-mark"); mark.appendChild(S.icon("sparkles"));
+    var mark = S.node("div", "dsh-welcome-mark"); mark.appendChild(S.icon("bridge.link", "bridge-mark"));
     var title = S.node("h3", "dsh-welcome-title"), description = S.node("p", "hint");
     var buttons = S.node("div", "dsh-welcome-actions");
     var chatLogin = S.button("使用 ChatGPT 登录", null, {}, null, "primary");

@@ -65,6 +65,7 @@
 
   function prepareContentCard(content, page) {
     var incremental = global.CodexBridgeDesktopWorkbenchConversationIncremental;
+    if (global.CodexBridgeDesktopDSHConversation) global.CodexBridgeDesktopDSHConversation.clearPending(content);
     var detail = page.selectedTask;
     var keepConversation = incremental && detail
       && ((detail.conversation && detail.conversation.length) || detail.conversationState || P.hasEntries(page));
@@ -76,7 +77,7 @@
     } else {
       S.clear(content);
       content.__windowsDetailCard = null;
-      if (!page.selectedTask) content.__windowsConversationBlock = null;
+      if (!keepConversation && incremental) incremental.dispose(content);
     }
     return { card: stableCard, keep: keepConversation };
   }

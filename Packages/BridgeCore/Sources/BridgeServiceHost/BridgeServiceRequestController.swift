@@ -68,10 +68,9 @@ public final class BridgeServiceRequestController: @unchecked Sendable {
         message: "The XPC request is invalid."
       )
     }
-    let longPoll = Self.isLongPoll(decoded)
-    let gate = longPoll ? (longPollAdmission ?? admission) : admission
-    let background = longPoll ? false : Self.isBackground(decoded)
-    guard await gate.acquire(background: background) else {
+    let kind = Self.requestKind(decoded)
+    let gate = kind == .longPoll ? (longPollAdmission ?? admission) : admission
+    guard await gate.acquire(background: kind == .background) else {
       return Self.fallbackFailure(
         requestID: decoded.requestID,
         code: "busy",
@@ -88,26 +87,37 @@ public final class BridgeServiceRequestController: @unchecked Sendable {
     return await handle(decoded)
   }
 
-  private static func isLongPoll(_ request: BridgeServiceIPCRequest) -> Bool {
-    guard request.operation == .embeddedDSH,
-      let payload = try? BridgeServiceIPCCodec.payload(
-        IPCEmbeddedDSHRequest.self, from: request)
-    else { return false }
-    return ["events", "client.stream.poll"].contains(payload.action)
-  }
+  enum RequestKind { case interactive, background, longPoll }
 
-  private static func isBackground(_ request: BridgeServiceIPCRequest) -> Bool {
+  // Cold model and workbench reads can all wait for the same runtime bootstrap.
+  // Include those reads in the existing background budget, reserving two slots
+  // for user actions, status and cancellation without raising the service limit.
+  static func requestKind(_ request: BridgeServiceIPCRequest) -> RequestKind {
     switch request.operation {
-    case .listModels, .getModelCatalog, .listAgentModels, .getAgentModelDefault:
-      return true
+    case .listModels, .getModelCatalog, .listAgentModels, .getAgentModelDefault,
+      .getAgentCatalog, .listThreads, .listSkills, .getProjectProgress:
+      return .background
+    case .embeddedDSH:
+      let payload = try? BridgeServiceIPCCodec.payload(IPCEmbeddedDSHRequest.self, from: request)
+      switch payload?.action {
+      case "events", "client.stream.poll": return .longPoll
+      case "status", "models.list", "session.list", "session.history", "session.queue",
+        "auth.status", "commands.list", "skills.list", "permissions.get", "pending.list",
+        "orchestrator.settings.get", "workspace.recovery.list", "subagents.list":
+        return .background
+      default: return .interactive
+      }
     case .providerGateway:
-      guard
-        let payload = try? BridgeServiceIPCCodec.payload(
-          IPCProviderGatewayRequest.self, from: request)
-      else { return false }
-      return ["plugins.catalog", "plugins.checkUpdate"].contains(payload.action)
+      let payload = try? BridgeServiceIPCCodec.payload(
+        IPCProviderGatewayRequest.self, from: request)
+      switch payload?.action {
+      case "status", "plugins.catalog", "plugins.checkUpdate", "plugins.usage",
+        "plugins.authMethods":
+        return .background
+      default: return .interactive
+      }
     default:
-      return false
+      return .interactive
     }
   }
 
@@ -151,6 +161,12 @@ public final class BridgeServiceRequestController: @unchecked Sendable {
       return try await handleConfirmProjectRootChange(request)
     case .getProjectCommands:
       return try await handleGetProjectCommands(request)
+    case .listProjectProgress:
+      return try await handleListProjectProgress(request)
+    case .getProjectProgress:
+      return try await handleGetProjectProgress(request)
+    case .updateProjectPlan:
+      return try await handleUpdateProjectPlan(request)
     case .updateProjectCommands:
       return try await handleUpdateProjectCommands(request)
     case .setProjectCommandMode:

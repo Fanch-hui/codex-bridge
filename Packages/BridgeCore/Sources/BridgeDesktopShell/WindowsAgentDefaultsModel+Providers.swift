@@ -4,14 +4,53 @@
   import BridgeServiceAppCore
 
   extension WindowsAgentDefaultsModel {
-    func refreshAllProviderModels(forceRefresh: Bool = false) async {
-      for provider in providers {
-        await refreshModels(
-          providerID: provider.providerID,
-          installationID: availableInstallation(for: provider.providerID)?.installationID,
-          forceRefresh: forceRefresh
-        )
+    func refreshAllProviderModels(
+      forceRefresh: Bool = false, projects: IPCProjectListResponse? = nil
+    ) async {
+      guard connectionState == .connected, !providers.isEmpty else { return }
+      providerBatchGeneration &+= 1
+      let batch = providerBatchGeneration
+      let project = workbenchProjectID
+      let projectRead: Result<IPCProjectListResponse, any Error>
+      do {
+        if let projects {
+          projectRead = .success(projects)
+        } else {
+          projectRead = .success(try await client.projectList())
+        }
+      } catch { projectRead = .failure(error) }
+      guard batch == providerBatchGeneration, project == workbenchProjectID else { return }
+      if case .success(let list) = projectRead { workbenchProjectID = contextProjectID(in: list) }
+      let selectedProject = workbenchProjectID
+      // Keep room for foreground commands and Codex on the shared service connection.
+      await withTaskGroup(of: Void.self) { group in
+        for (index, provider) in providers.enumerated() {
+          if index >= 4 { await group.next() }
+          guard batch == providerBatchGeneration, selectedProject == workbenchProjectID,
+            !Task.isCancelled
+          else { return }
+          let id = provider.providerID
+          let installationID = availableInstallation(for: id)?.installationID
+          group.addTask { [self] in
+            await refreshBatchProvider(
+              id, installationID: installationID, projectRead: projectRead,
+              batch: batch, projectID: selectedProject, forceRefresh: forceRefresh)
+          }
+        }
       }
+    }
+
+    private func refreshBatchProvider(
+      _ providerID: String, installationID: String?,
+      projectRead: Result<IPCProjectListResponse, any Error>, batch: UInt64,
+      projectID: String?, forceRefresh: Bool
+    ) async {
+      guard batch == providerBatchGeneration, projectID == workbenchProjectID,
+        !Task.isCancelled
+      else { return }
+      await refreshModels(
+        providerID: providerID, installationID: installationID, forceRefresh: forceRefresh,
+        projectRead: projectRead)
     }
 
     func refreshModels(forceRefresh: Bool = true) async {
@@ -26,7 +65,8 @@
     func refreshModels(
       providerID: String,
       installationID: String?,
-      forceRefresh: Bool = false
+      forceRefresh: Bool = false,
+      projectRead: Result<IPCProjectListResponse, any Error>? = nil
     ) async {
       guard connectionState == .connected,
         let provider = providers.first(where: { $0.providerID == providerID }),
@@ -59,10 +99,14 @@
         guard modelRefreshGenerations[providerID] == generation else { return }
         let projectID: String?
         if AgentModelCatalogResolver.usesWorkbenchProject(providerID: providerID) {
-          let projectList = try await client.projectList()
+          let projectList: IPCProjectListResponse
+          if let projectRead {
+            projectList = try projectRead.get()
+          } else {
+            projectList = try await client.projectList()
+          }
           guard modelRefreshGenerations[providerID] == generation else { return }
           projectID = contextProjectID(in: projectList)
-          workbenchProjectID = projectID
         } else {
           projectID = nil
         }
@@ -267,10 +311,11 @@
       with detailedModels: [IPCAgentModelSummary]
     ) -> [IPCAgentModelSummary] {
       guard !detailedModels.isEmpty else { return catalog }
-      let detailsByID = Dictionary(uniqueKeysWithValues: detailedModels.map { ($0.modelID, $0) })
+      let detailsByID = Dictionary(
+        detailedModels.map { ($0.modelID, $0) }, uniquingKeysWith: { first, _ in first })
+      var seen = Set(catalog.map(\.modelID))
       return catalog.map { detailsByID[$0.modelID] ?? $0 }
-        + detailedModels.filter { model in !catalog.contains(where: { $0.modelID == model.modelID })
-        }
+        + detailedModels.filter { seen.insert($0.modelID).inserted }
     }
 
     func applySelectedProvider(

@@ -20,6 +20,9 @@ extension SimpleServiceStore {
     }
     do {
       return try database.read { db in
+        var arguments: StatementArguments = [parentSessionID, childID]
+        if let beforeMessageID { arguments += [beforeMessageID] }
+        arguments += [limit]
         let rows = try Row.fetchAll(
           db,
           sql: """
@@ -30,12 +33,12 @@ extension SimpleServiceStore {
               JOIN bridge_service_tasks t ON t.task_id = i.task_id
               JOIN bridge_service_task_messages m ON m.task_id = t.task_id
               WHERE i.parent_session_id = ? AND i.child_id = ?
-                AND (? IS NULL OR m.message_id < ?)
+                \(beforeMessageID == nil ? "" : "AND m.message_id < ?")
               ORDER BY m.message_id DESC
               LIMIT ?
             ) ORDER BY message_id ASC
             """,
-          arguments: [parentSessionID, childID, beforeMessageID, beforeMessageID, limit])
+          arguments: arguments)
         return try rows.map { row in
           guard let status = ServiceTaskStatus(rawValue: row["history_status"]) else {
             throw ServiceStoreError.corruptRecord

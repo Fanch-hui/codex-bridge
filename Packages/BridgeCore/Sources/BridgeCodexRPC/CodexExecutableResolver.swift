@@ -282,7 +282,7 @@
 
     /// pnpm keeps global packages beside its shim directory instead of inside it.
     private func pnpmPackageRoots(home: String) -> [String] {
-      (5...10).map { version in
+      (5...12).map { version in
         CodexWindowsPath.join(
           home,
           "global",

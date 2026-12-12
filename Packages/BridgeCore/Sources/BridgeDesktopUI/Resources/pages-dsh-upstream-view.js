@@ -75,6 +75,7 @@
 
   function sameEntry(previous, entry) {
     if (!previous || !entry) return false;
+    if (previous === entry) return true;
     var fields = ["id", "kind", "role", "text", "isFinal", "running", "toolName", "toolArguments",
       "jobDetails", "displayTitle", "displayStatus", "toolStatus", "deliveryState", "deliveryMessage"];
     if (fields.some(function (field) { return previous[field] !== entry[field]; })) return false;
@@ -89,10 +90,12 @@
     item.__dshEntry = entry;
     item.__dshContext = context;
     item.__dshOpenContent = openContent;
-    item.dataset.messageKey = String(entry.id);
-    item.className = "conversation-entry dsh-upstream-entry " +
+    if (!changed) return;
+    if (item.dataset.messageKey !== String(entry.id)) item.dataset.messageKey = String(entry.id);
+    var className = "conversation-entry dsh-upstream-entry " +
       (entry.kind === "message" ? (entry.role === "用户" ? "entry-user" : "entry-agent") : "entry-" + entry.kind);
-    if (changed) paint(item);
+    if (item.className !== className) item.className = className;
+    paint(item);
   }
 
   function dispose(item) {

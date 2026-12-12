@@ -99,7 +99,8 @@ enum BridgeDesktopCommandRouter {
     case .selectProject, .refreshProjects, .registerProject, .removeProject,
       .confirmProjectRootChange,
       .setProjectCommandMode, .saveProjectCommand,
-      .removeProjectCommand, .saveProjectBlacklist, .removeProjectBlacklist, .openThread:
+      .removeProjectCommand, .saveProjectBlacklist, .removeProjectBlacklist, .openThread,
+      .updateProjectPlan:
       handleProjects(envelope, model: model)
     case .selectLog, .refreshLogs, .setLogSearch, .setLogProjectFilter,
       .setLogKindFilter, .copyLogs:

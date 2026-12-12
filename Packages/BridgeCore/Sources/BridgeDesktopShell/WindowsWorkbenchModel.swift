@@ -249,6 +249,8 @@
     var onConnected: (@MainActor () async -> Void)?
     var onDisconnected: (@MainActor () -> Void)?
     var onProjectList: (@MainActor (Result<IPCProjectListResponse, any Error>) -> Void)?
+    /// Called for every service change push, before the task refresh is queued.
+    var onServiceChanged: (@MainActor () -> Void)?
     var readingProjectsGeneration: UInt64?
     /// Reloads the project skill list after the skill hub changes what is installed.
     var onSkillsMutated: (@MainActor () async -> Void)?

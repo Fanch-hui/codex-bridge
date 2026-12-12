@@ -9,12 +9,21 @@ final class ModelGatewayHTTPHandler: ChannelInboundHandler, RemovableChannelHand
   typealias InboundIn = HTTPServerRequestPart
   typealias OutboundOut = HTTPServerResponsePart
 
-  struct Request {
+  // The channel event loop owns a single request while it receives the body.
+  // Keep the accumulator in place across fragments so appends do not copy the prefix.
+  final class Request {
     let head: HTTPRequestHead
     let path: String
     let query: String?
     let client: ModelGatewayClientContext
-    var bytes: ByteBuffer
+    var bytes = Data()
+
+    init(head: HTTPRequestHead, path: String, query: String?, client: ModelGatewayClientContext) {
+      self.head = head
+      self.path = path
+      self.query = query
+      self.client = client
+    }
   }
 
   private enum State {
@@ -56,7 +65,7 @@ final class ModelGatewayHTTPHandler: ChannelInboundHandler, RemovableChannelHand
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
     switch unwrapInboundIn(data) {
     case .head(let head): receiveHead(head, context: context)
-    case .body(var body): receiveBody(&body, context: context)
+    case .body(let body): receiveBody(body, context: context)
     case .end: receiveEnd(context: context)
     }
   }
@@ -116,21 +125,17 @@ final class ModelGatewayHTTPHandler: ChannelInboundHandler, RemovableChannelHand
       return
     }
     state = .receiving(
-      Request(
-        head: head, path: route.path, query: route.query, client: client,
-        bytes: context.channel.allocator.buffer(capacity: 0)))
+      Request(head: head, path: route.path, query: route.query, client: client))
     scheduleTimeout(context: context, seconds: 60)
   }
 
-  private func receiveBody(_ body: inout ByteBuffer, context: ChannelHandlerContext) {
-    guard case .receiving(var request) = state else { return }
-    let count = request.bytes.readableBytes.addingReportingOverflow(body.readableBytes)
-    guard !count.overflow, count.partialValue <= configuration.maximumBodyBytes else {
+  private func receiveBody(_ body: ByteBuffer, context: ChannelHandlerContext) {
+    guard case .receiving(let request) = state else { return }
+    guard body.readableBytes <= configuration.maximumBodyBytes - request.bytes.count else {
       reject(.payloadTooLarge, context: context)
       return
     }
-    request.bytes.writeBuffer(&body)
-    state = .receiving(request)
+    body.withUnsafeReadableBytes { request.bytes.append($0.bindMemory(to: UInt8.self)) }
   }
 
   private func receiveEnd(context: ChannelHandlerContext) {

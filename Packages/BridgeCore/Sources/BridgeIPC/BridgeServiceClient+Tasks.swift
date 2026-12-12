@@ -95,12 +95,14 @@ extension BridgeServiceClient {
         operation: .subscribeTaskConversation,
         payload: IPCTaskConversationRequest(taskID: taskID, limit: limit)
       )
+      guard !invalidated else { throw BridgeServiceClientError.unavailable }
       guard subscription.subscriptionID >= 0 else {
         streamHub.unregister(taskID: taskID, token: registration.token)
         return (subscription, registration.stream)
       }
-      conversationStreamTokens[taskID, default: [:]][subscription.subscriptionID] =
-        registration.token
+      let previous = conversationStreamTokens[taskID, default: [:]]
+        .updateValue(registration.token, forKey: subscription.subscriptionID)
+      if let previous { streamHub.unregister(taskID: taskID, token: previous) }
       return (subscription, registration.stream)
     } catch {
       streamHub.unregister(taskID: taskID, token: registration.token)

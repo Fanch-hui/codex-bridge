@@ -2,12 +2,12 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { historyMessages } from './history.mjs';
 import { fault } from './errors.mjs';
-import { defaults, flattenCatalog, decodeModel, saveDefaults } from './models.mjs';
+import { defaults, flattenCatalog, decodeModel, readModelCatalog, saveDefaults } from './models.mjs';
 
 export class NativeServices {
   constructor(ctx) { this.ctx = ctx; this.historyWindows = new Map(); }
   async catalog() {
-    const catalog = await this.ctx.sessionController.modelCatalog();
+    const catalog = await readModelCatalog(this.ctx);
     if (!catalog.groups.length && catalog.failures.length) throw fault('native_model_catalog_unavailable', catalog.failures.map(item => item.message).join('; '));
     return { models: flattenCatalog(catalog), defaults: defaults(this.ctx.agentDefaultModel.currentSelection()) };
   }

@@ -57,8 +57,8 @@
     var message = "", attachmentPaths = [], attachmentRefs = [], attachmentItems = [], attachmentError = "";
     var attachmentDraft = null, attachmentView = null, attachmentScope = "";
     var composing = false, deferredUpdate = null;
-    var navigationActive = true, navigationRevision = 0;
-    var renderFrame = 0, persistTimer = null;
+    var navigationActive = true, navigationRevision = 0, inputRevision = 0;
+    var renderFrame = 0, fullFrame = false, persistTimer = null;
     var root = S.node("section", "dsh-embedded-root");
     var directory = global.CodexBridgeDesktopEmbeddedDSHSessionDirectory.create(P.navigationIndex(saved.sessions, selected), {
       generation: function () { return generation; }, connected: function () { return connected; },
@@ -121,7 +121,7 @@
       openPane: function (id) { if (paneObserver && paneObserver.openChild) paneObserver.openChild(sessionID, id); },
       agentName: function (id) { return agentDirectory ? agentDirectory.name(id) : ""; }
     });
-    var conversation = global.CodexBridgeDesktopEmbeddedDSHConversation.create({ agentCards: agentCards });
+    var conversation = global.CodexBridgeDesktopEmbeddedDSHConversation.create({ agentCards: agentCards, draft: true });
     var search = global.CodexBridgeDesktopEmbeddedDSHSearch && global.CodexBridgeDesktopEmbeddedDSHSearch.create(function (item) {
       if (!item.source || item.source === "workbench") {
         var seq = item.matchAnchor && item.matchAnchor.seq != null ? item.matchAnchor.seq : item.seq;
@@ -181,6 +181,12 @@
       if (row && (row.description || row.input && row.input.hint)) message = row.description || row.input.hint;
       validate();
     });
+    function canStartDraft() {
+      return active && connected && projectID && !sessionID && !pending && !composing
+        && !running && !commandPreparing && !attachmentPaths.length && !attachmentRefs.length;
+    }
+    var draftShortcuts = conversation.empty && mentions && slashCommands &&
+      global.CodexBridgeDesktopDSHComposerView.draftShortcuts(conversation.empty, view.input, inputChanged, canStartDraft);
     view.input.id = "dsh-embedded-session-input" + (configuration.inputSuffix || "");
     view.input.parentNode.querySelector("label").htmlFor = view.input.id;
     view.modeWrapper.hidden = true; view.effortWrapper.hidden = true;
@@ -421,6 +427,7 @@
       return known ? "" : page.projectListIssue;
     }
     function validate() {
+      if (draftShortcuts) draftShortcuts.hidden = !canStartDraft() || !!view.input.value;
       var projectIssue = draftProjectIssue();
       var blocked = !!pending, invalid = view.input.value.indexOf("\u0000") >= 0 || new TextEncoder().encode(view.input.value).length > 32768;
       var model = modelChoices.find(function (choice) { return choice.id === view.model.value; });
@@ -488,13 +495,32 @@
     // Event batches and page patches arrive faster than frames; they share one render per frame.
     // Callers that need the result straight away (or leave the page) call render() itself,
     // which also settles a frame that is still waiting.
-    function scheduleRender() {
-      if (!active || renderFrame) return;
-      if (typeof global.requestAnimationFrame !== "function") { render(); return; }
-      renderFrame = global.requestAnimationFrame(function () { renderFrame = 0; if (active) render(); });
+    function scheduleRender(streamOnly) {
+      if (!active) return;
+      if (!streamOnly) fullFrame = true;
+      if (renderFrame) return;
+      function flush() {
+        renderFrame = 0;
+        if (!active) return;
+        if (fullFrame) render();
+        else renderConversation();
+      }
+      if (typeof global.requestAnimationFrame !== "function") { flush(); return; }
+      renderFrame = global.requestAnimationFrame(flush);
+    }
+    function renderConversation() {
+      var transcript = history.snapshot();
+      var project = S.safeArray(page.projects).find(function (item) { return item.id === projectID; });
+      var queuedPending = pending && pending.wasRunning && pending.mode === "queue";
+      var visiblePending = pending && !queuedPending && pending.projectID === projectID && (!sessionID || pending.sessionId === sessionID) ? pending : null;
+      conversation.update(sessionID, project && project.title || "", transcript.records, transcript.streamText,
+        visiblePending, transcript.streamReasoning, { projections: transcript.projections, running: running,
+          streamTools: transcript.streamTools, hasMore: transcript.hasMore, loadingEarlier: history.loadingEarlier(), onLoadEarlier: loadEarlier });
+      return transcript;
     }
     function render() {
       if (renderFrame) { global.cancelAnimationFrame(renderFrame); renderFrame = 0; }
+      fullFrame = false;
       workspaceRecovery.setContext(projectID, sessionID, active && serviceConnected);
       directory.render({ projectID: projectID, sessionID: sidebarSessionID === undefined ? sessionID : sidebarSessionID, navigationActive: navigationActive,
         connected: connected, engineFailed: engineFailed, projects: page.projects, defaultProjectID: S.defaultProjectID(page) });
@@ -510,13 +536,7 @@
       workspacePromptText.textContent = "此任务需要工作文件夹，选择后继续。";
       workspaceButton.disabled = bindingSessions.has(sessionID) || stopManager.has(sessionID);
       workspaceButton.textContent = bindingSessions.has(sessionID) ? "正在选择…" : "选择文件夹";
-      var transcript = history.snapshot();
-      var project = S.safeArray(page.projects).find(function (item) { return item.id === projectID; });
-      var queuedPending = pending && pending.wasRunning && pending.mode === "queue";
-      var visiblePending = pending && !queuedPending && pending.projectID === projectID && (!sessionID || pending.sessionId === sessionID) ? pending : null;
-      conversation.update(sessionID, project && project.title || "", transcript.records, transcript.streamText,
-        visiblePending, transcript.streamReasoning, { projections: transcript.projections, running: running,
-          streamTools: transcript.streamTools, hasMore: transcript.hasMore, loadingEarlier: history.loadingEarlier(), onLoadEarlier: loadEarlier });
+      var transcript = renderConversation();
       if (team) team.update({ sessionID: sessionID, root: !!sessionID && directory.ready() && (directory.get(sessionID) || {}).origin !== "subagent",
         ready: connected && history.ready() && !creatingSession(), running: running,
         projections: transcript.projections, records: transcript.records });
@@ -864,12 +884,16 @@
     function submit() {
       if (view.send.disabled || pending) return;
       var text = view.input.value;
+      inputRevision++;
       if (dispatcher && dispatcher.submit(text, attachmentRefs.length)) return;
       if (!running && !attachmentPaths.length && !attachmentRefs.length && actions.isCommand && actions.isCommand(text)) {
         view.input.value = ""; saveDraft(); S.autoGrowTextArea(view.input); validate();
-        if (!actions.executeCommand(text)) {
+        var origin = navigationRevision, submitted = inputRevision;
+        actions.executeCommand(text).then(function (accepted) {
+          if (accepted || origin !== navigationRevision || submitted !== inputRevision
+              || view.input.value || composing || pending || attachmentPaths.length || attachmentRefs.length) return;
           view.input.value = text; saveDraft(); S.autoGrowTextArea(view.input); validate();
-        }
+        });
         return;
       }
       var selection = running || orchestrator && orchestrator.active() ? null : modelSelection();
@@ -896,7 +920,9 @@
       cursor = value.cursor;
       var refreshSessions = !!value.reset || resynchronize, refreshHistory = refreshSessions;
       var refreshModels = false, refreshPermissions = false, refreshQueue = false, refreshPendingList = false;
+      var streamOnly = !refreshSessions, streamChanged = false;
       S.safeArray(value.events).forEach(function (item) {
+        if (item.type !== "assistant-stream") streamOnly = false;
         if (item.type === "recovery.pending" || /^workspace\.(recovery|merge)/.test(item.type || "")) workspaceRecovery.refresh();
         if (item.type === "runtime.failed") {
           failEngine(new Error(item.payload && item.payload.message || "工作台引擎已退出。"));
@@ -930,6 +956,7 @@
         if (!item.sessionID || item.sessionID === sessionID) {
           var change = history.receive(item);
           if (change.resync) refreshHistory = true;
+          if (change.changed) streamChanged = true;
           if (item.type === "context.changed") refreshHistory = true;
           if (item.type === "model/selection" && !pending && item.payload && item.payload.provider && item.payload.model) {
             chosenModel = JSON.stringify([item.payload.provider, item.payload.model]);
@@ -947,7 +974,9 @@
         }
       });
       // The queue reads the connection state that render() hands it, so it needs the sync render.
-      if (refreshQueue) render(); else scheduleRender();
+      if (refreshQueue) render();
+      else if (!streamOnly || refreshHistory) scheduleRender(false);
+      else if (streamChanged) scheduleRender(true);
       if (refreshHistory && sessionID) loadHistory().catch(showError);
       if (refreshQueue) queue.refresh();
       if (refreshSessions) listSessions().catch(showError);
@@ -995,7 +1024,7 @@
       started = true; var token = ++generation;
       T.read("startup.status:" + startupScope + ":" + token, function () {
         if (!active || token !== generation) return null;
-        return T.call("status", {});
+        return T.call("status", {}, { startup: true });
       }).then(function () {
         if (!active || token !== generation) return;
         connected = true; engineFailed = false; delete loadFailures.engine; message = "";
@@ -1042,6 +1071,7 @@
       nextServiceConnected = !!nextServiceConnected;
       if (serviceConnected !== nextServiceConnected) serviceGeneration++;
       if (serviceConnected && !nextServiceConnected) {
+        if (T.invalidateStartup) T.invalidateStartup();
         clearPollRetry(); clearRecoveryTimers(); generation++; started = false; connected = false; directory.invalidate();
         loadFailures = {}; loadingReads = {}; loadComplete = {};
         if (engineFailed) message = "";
@@ -1081,7 +1111,12 @@
       attachmentError = "";
       updateAttachments(); saveDraft(); validate(); return true;
     }
-    view.input.addEventListener("input", function () { message = ""; saveDraft(true); S.autoGrowTextArea(view.input); validate(); if (mentions) mentions.update(); if (slashCommands) slashCommands.update(); });
+    function inputChanged() {
+      inputRevision++; message = ""; saveDraft(true); S.autoGrowTextArea(view.input); validate();
+      if (mentions) mentions.update();
+      if (slashCommands) slashCommands.update();
+    }
+    view.input.addEventListener("input", inputChanged);
     view.input.addEventListener("click", function () { if (mentions) mentions.update(); if (slashCommands) slashCommands.update(); });
     view.input.addEventListener("paste", function (event) {
       var files = Array.from(event.clipboardData && event.clipboardData.files || []);
@@ -1115,6 +1150,7 @@
     view.input.addEventListener("compositionstart", function () { composing = true; });
     view.input.addEventListener("compositionend", function () {
       composing = false; saveDraft();
+      if (draftShortcuts) draftShortcuts.hidden = !canStartDraft() || !!view.input.value;
       if (deferredUpdate) { var next = deferredUpdate; deferredUpdate = null; update(next[0], next[1], next[2], next[3], next[4], next[5]); }
     });
     view.input.addEventListener("keydown", function (event) {

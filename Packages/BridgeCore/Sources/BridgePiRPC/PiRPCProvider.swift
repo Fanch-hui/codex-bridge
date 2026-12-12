@@ -46,9 +46,12 @@ public struct PiRPCProvider: AgentProvider, Sendable {
   public func probe(_ request: AgentProbeRequest) async -> AgentProbeResult {
     var client: PiRPCClient?
     do {
-      let profile = try PiRuntimeProfile.make(
+      let initialProfile = try PiRuntimeProfile.make(
         installation: request.installation, request: nil, configuration: configuration)
-      let version = try await PiVersionProbe.read(profile.launch)
+      let version = try await PiVersionProbe.read(initialProfile.launch)
+      let profile = try PiRuntimeProfile.make(
+        installation: request.installation, request: nil, configuration: configuration,
+        detectedVersion: version)
       let connected = try makeClient(profile)
       client = connected
       _ = try await initialize(connected, profile: profile)

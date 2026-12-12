@@ -49,6 +49,15 @@ extension BridgeDesktopCommandRouter {
       removeBlacklist(payload, model: model)
     case .openThread:
       openThread(payload, model: model)
+    case .updateProjectPlan:
+      guard connected(model), model.projectProgressSupported,
+        let projectID = validatedID(payload.projectID), project(projectID, in: model) != nil,
+        let revision = payload.planRevision, revision >= 0,
+        let operations = payload.planOperations, (1...100).contains(operations.count)
+      else { return }
+      model.updateProjectPlan(
+        IPCProjectPlanUpdateRequest(
+          projectID: projectID, baseRevision: revision, operations: operations))
     default:
       return
     }

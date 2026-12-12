@@ -5,36 +5,12 @@ import BridgeProcess
   import WinSDK
 #endif
 
-private actor AppServerStderrBuffer {
-  private let limit: Int
-  private var data = Data()
-
-  init(limit: Int) {
-    self.limit = limit
-  }
-
-  func append(_ chunk: Data) {
-    guard limit > 0, !chunk.isEmpty else { return }
-    if chunk.count >= limit {
-      data = Data(chunk.suffix(limit))
-      return
-    }
-    data.append(chunk)
-    let overflow = data.count - limit
-    if overflow > 0 { data.removeFirst(overflow) }
-  }
-
-  func snapshot() -> Data { data }
-}
-
 public actor AppServerProcess {
   private let configuration: AppServerConfiguration
   private let stderrBuffer: AppServerStderrBuffer
   private var process: ManagedStdioProcess?
   private var transport: JSONLineTransport?
   private var dispatcher: RPCDispatcher?
-  private var stderrTask: Task<Void, Never>?
-  private var stderrContinuation: AsyncStream<Data>.Continuation?
   private var terminationTask: Task<Void, Never>?
   private var stopTask: Task<Void, Never>?
   private var hasStarted = false
@@ -86,9 +62,7 @@ public actor AppServerProcess {
         process.terminateGroup()
       }
       guard !isClosed else { throw CodexRPCError.notStarted }
-      let stderrReader = makeStderrReader(handle: stderrHandle, buffer: stderrBuffer)
-      stderrTask = stderrReader.task
-      stderrContinuation = stderrReader.continuation
+      stderrBuffer.start(stderrHandle)
       terminationTask = Self.monitor(
         process: process,
         dispatcher: dispatcher
@@ -134,16 +108,12 @@ public actor AppServerProcess {
   private func performStop(_ process: ManagedStdioProcess) async {
     let stopped = await Self.stopTree(process)
     await transport?.stop()
-    process.standardErrorFileHandle?.readabilityHandler = nil
+    stderrBuffer.stop(process.standardErrorFileHandle)
     terminationTask?.cancel()
     if let terminationTask { await terminationTask.value }
     if let status = process.reapIfExited(gracePeriod: .zero) {
       await dispatcher?.terminate(with: .processExited(Self.exitStatus(status)))
     }
-    stderrContinuation?.finish()
-    stderrContinuation = nil
-    stderrTask?.cancel()
-    stderrTask = nil
     process.close()
     transport = nil
     dispatcher = nil
@@ -152,7 +122,7 @@ public actor AppServerProcess {
   }
 
   public func stderrSnapshot() async -> Data {
-    await stderrBuffer.snapshot()
+    stderrBuffer.snapshot(from: process?.standardErrorFileHandle)
   }
 
   private func launchProcess() throws -> ManagedStdioProcess {
@@ -214,29 +184,5 @@ public actor AppServerProcess {
     case .killed(let signal): signal
     case .notStarted: -1
     }
-  }
-
-  private func makeStderrReader(
-    handle: FileHandle,
-    buffer: AppServerStderrBuffer
-  ) -> (task: Task<Void, Never>, continuation: AsyncStream<Data>.Continuation) {
-    let pair = AsyncStream.makeStream(
-      of: Data.self,
-      bufferingPolicy: .bufferingNewest(8)
-    )
-    handle.readabilityHandler = { readableHandle in
-      let data = readableHandle.availableData
-      if data.isEmpty {
-        pair.continuation.finish()
-      } else {
-        pair.continuation.yield(data)
-      }
-    }
-    let task = Task.detached(priority: .utility) {
-      for await data in pair.stream {
-        await buffer.append(data)
-      }
-    }
-    return (task, pair.continuation)
   }
 }

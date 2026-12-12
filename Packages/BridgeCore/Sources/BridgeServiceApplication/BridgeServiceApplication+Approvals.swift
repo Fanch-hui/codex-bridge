@@ -76,7 +76,7 @@ extension BridgeServiceApplication {
     try Self.checkDeadline(deadline)
     try await settings.setProjectWriteConcurrency(limit)
     // A higher limit can admit tasks that are already waiting.
-    Task { [weak self] in await self?.drainQueuedTasks() }
+    requestQueuedTaskDrain()
   }
 
   public func serviceApproveDirectApproval(

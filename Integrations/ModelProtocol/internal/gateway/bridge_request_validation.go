@@ -12,11 +12,7 @@ import (
 // validateBridgeSemantics catches requests whose meaning the destination
 // protocol cannot represent. Vendor-specific sampling policy is handled before
 // conversion by the gateway.
-func validateBridgeSemantics(from, to provider.Protocol, body []byte, req *Request, model string) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
-		return err
-	}
+func validateBridgeSemantics(from, to provider.Protocol, body []byte, fields map[string]json.RawMessage, req *Request, model string) error {
 	if from == provider.Chat {
 		if err := validateChatSemantics(fields); err != nil {
 			return err

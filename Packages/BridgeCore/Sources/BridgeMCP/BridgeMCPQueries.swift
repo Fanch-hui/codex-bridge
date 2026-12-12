@@ -34,6 +34,9 @@ public enum BridgeMCPQueryError: Error, Equatable, Sendable {
   case internalFailure(correlationID: String)
   case projectBusy(WorkspaceBusyDetail)
   case fileRevisionConflict
+  /// The project plan changed since the caller's base revision.
+  case projectPlanConflict(currentRevision: Int64)
+  case projectPlanItemNotFound
   case pathForbidden
   case pathChanged
   case approvalRequired(approvalID: String)

@@ -113,6 +113,16 @@ extension BridgeMCPQueryError {
         "internal_error", .infrastructureFailure, true, "retry_or_contact_local_user",
         "The tool request failed unexpectedly. Quote correlation \(correlationID) when asking the local user to inspect service logs."
       )
+    case .projectPlanConflict(let current):
+      return error(
+        "project_plan_conflict", .stateConflict, true, "get_project_plan_and_retry",
+        "The project plan changed (current revision \(current)). Read it again and reapply the edits."
+      )
+    case .projectPlanItemNotFound:
+      return error(
+        "project_plan_item_not_found", .callerError, false, "get_project_plan",
+        "The project plan has no item with this ID."
+      )
     case .fileRevisionConflict:
       return error(
         "file_revision_conflict", .stateConflict, true, "read_file_and_retry",

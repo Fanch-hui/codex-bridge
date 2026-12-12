@@ -51,6 +51,17 @@ function autoCompactAt({ context, output }) {
   return context - Math.min(output ?? 19000, Math.floor(context / 2));
 }
 
+function codexProfileCompanion(model, compatibility, codexLimits) {
+  const changes = [
+    set(['model'], model.model),
+    set(['model_provider'], providerID),
+  ];
+  for (const [key, value] of Object.entries(codexLimits)) changes.push(set([key], value));
+  if (compatibility.disableWebSearch) changes.push(set(['web_search'], 'disabled'));
+  if (compatibility.disableMultiAgent) changes.push(set(['features', 'multi_agent'], false));
+  return { filename: `${providerID}.config.toml`, content: edit('', 'toml', changes) };
+}
+
 function modelChanges(agent, model, source) {
   if (agent === 'claude_desktop') throw new Error('unsupported_agent');
   if (!model || typeof model.endpoint !== 'string' || typeof model.model !== 'string' || !model.model) {
@@ -123,13 +134,10 @@ function modelChanges(agent, model, source) {
       experimental_bearer_token: model.token, requires_openai_auth: false,
     };
     if (agent === 'codex' && compatibility.preserveOfficialLogin) {
-      const profile = { model: model.model, model_provider: providerID, ...codexLimits };
-      if (compatibility.disableWebSearch) profile.web_search = 'disabled';
-      if (compatibility.disableMultiAgent) profile.features = { multi_agent: false };
-      return [
-        set(['model_providers', providerID], provider),
-        set(['profiles', providerID], profile),
-      ];
+      return {
+        changes: [set(['model_providers', providerID], provider)],
+        companion: codexProfileCompanion(model, compatibility, codexLimits),
+      };
     }
     const changes = [
       set(['model'], model.model), set(['model_provider'], providerID),
@@ -242,7 +250,10 @@ function mcpChanges(agent, mcp) {
   if (agent === 'codex' || agent === 'codex_desktop') return [set(['mcp_servers', providerID], {
     command: mcp.command, args: mcp.args,
   })];
-  if (agent === 'pi' || agent === 'claude_desktop') return [set(['mcpServers', providerID], {
+  if (agent === 'pi') return [set(['mcpServers', providerID], {
+    command: mcp.command, args: mcp.args, exposure: 'direct',
+  })];
+  if (agent === 'claude_desktop') return [set(['mcpServers', providerID], {
     command: mcp.command, args: mcp.args,
   })];
   if (agent === 'claude') return [set(['mcpServers', providerID], {
@@ -257,10 +268,11 @@ function mcpChanges(agent, mcp) {
   throw new Error('unsupported_agent');
 }
 
-function configurationFormat(agent) {
+function configurationFormat(agent, purpose) {
   if (agent === 'codex' || agent === 'codex_desktop') return 'toml';
   if (agent === 'claude' || agent === 'claude_desktop') return 'json';
-  if (agent === 'opencode1' || agent === 'opencode2' || agent === 'pi') return 'jsonc';
+  if (agent === 'pi') return purpose === 'mcp' ? 'json' : 'jsonc';
+  if (agent === 'opencode1' || agent === 'opencode2') return 'jsonc';
   throw new Error('unsupported_agent');
 }
 
@@ -268,7 +280,7 @@ const isReclaim = change => change?.reclaimPrefix !== undefined;
 const samePath = (left, right) => left.length === right.length && left.every((part, i) => part === right[i]);
 
 export function prepare({ agent, purpose, content, model, mcp, previousChanges }) {
-  const format = configurationFormat(agent);
+  const format = configurationFormat(agent, purpose);
   let source = content === null ? (format === 'toml' ? '' : '{}\n') : content;
   if (typeof source !== 'string' || Buffer.byteLength(source) > 2 * 1024 * 1024) {
     throw new Error('invalid_configuration');
@@ -280,9 +292,11 @@ export function prepare({ agent, purpose, content, model, mcp, previousChanges }
     if (restored.conflicts) return restored;
     source = restored.content;
   }
-  const changes = purpose === 'model' ? modelChanges(agent, model, source)
+  const planned = purpose === 'model' ? modelChanges(agent, model, source)
     : purpose === 'mcp' ? mcpChanges(agent, mcp) : undefined;
-  if (!changes) throw new Error('unsupported_purpose');
+  if (!planned) throw new Error('unsupported_purpose');
+  const changes = Array.isArray(planned) ? planned : planned.changes;
+  const companion = Array.isArray(planned) ? undefined : planned.companion;
   for (const change of changes) {
     const earlier = isReclaim(change) &&
       previousChanges?.find(previous => isReclaim(previous) && samePath(previous.path, change.path));
@@ -293,12 +307,17 @@ export function prepare({ agent, purpose, content, model, mcp, previousChanges }
   const fields = [...(previousChanges ?? []), ...changes]
     .filter(change => !isReclaim(change))
     .map(change => change.path)
+    .concat(companion ? [[companion.filename]] : [])
     .filter((path, index, paths) => paths.findIndex(other => samePath(other, path)) === index);
-  return { content: edit(source, format, changes), changes, fields };
+  return {
+    content: edit(source, format, changes), changes, fields,
+    ...(companion ? { companion } : {}),
+  };
 }
 
-export function revert({ agent, content, changes, keepDrifted }) {
+export function revert({ agent, purpose, content, changes, keepDrifted }) {
   if (typeof content !== 'string' || !Array.isArray(changes) ||
       (keepDrifted !== undefined && typeof keepDrifted !== 'boolean')) throw new Error('invalid_configuration');
-  return reverse(content, configurationFormat(agent), changes, { keepDrifted });
+  const resolvedPurpose = purpose ?? (changes.some(change => change?.path?.[0] === 'mcpServers') ? 'mcp' : 'model');
+  return reverse(content, configurationFormat(agent, resolvedPurpose), changes, { keepDrifted });
 }

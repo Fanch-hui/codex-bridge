@@ -33,6 +33,9 @@
         workspaceState = nil
       }
       let selectedProject = projectRows.first { $0.projectID == selectedProjectID }
+      let progressDetail = management.project.progressDetail.flatMap { detail in
+        detail.plan.projectID == selectedProjectID ? detail : nil
+      }
       return BridgeDesktopProjectsState(
         header: header(
           "项目",
@@ -52,7 +55,10 @@
         selectedThreadConversation: workspace?.selectedThreadConversation ?? [],
         skills: workspace?.skills ?? [],
         canRegister: management.project.registerEnabled,
-        canRemove: management.project.removeEnabled
+        canRemove: management.project.removeEnabled,
+        progress: management.project.progress,
+        progressDetail: progressDetail,
+        canEditPlan: management.project.canEditPlan
       )
     }
 

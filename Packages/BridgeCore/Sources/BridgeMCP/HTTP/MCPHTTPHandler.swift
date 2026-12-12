@@ -13,8 +13,6 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
     let sessionID: String?
     let isGeminiCloud: Bool
     let cloudGeneration: UInt64?
-    var body: ByteBuffer
-    var byteCount: Int
   }
 
   private enum InputState {
@@ -22,6 +20,7 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
     case receiving(RequestState)
     case rejecting
     case responding
+    case closing
   }
 
   private let configuration: MCPHTTPConfiguration
@@ -32,6 +31,7 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
   private let admission: MCPHTTPAdmission
   private let writability = MCPHTTPWritability()
   private var inputState = InputState.waiting
+  private var requestBody: ByteBuffer?
   private var requestLease: MCPHTTPRequestLease?
   private var headerTimeout: Scheduled<Void>?
   private var bodyTimeout: Scheduled<Void>?
@@ -78,6 +78,7 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
   }
 
   package func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    if case .closing = inputState { return }
     switch unwrapInboundIn(data) {
     case .head(let head):
       receiveHead(head, context: context)
@@ -100,6 +101,7 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
 
   package func channelInactive(context: ChannelHandlerContext) {
     cancelTimeouts()
+    requestBody = nil
     responseTask?.cancel()
     if responseTask == nil { releaseRequest() }
     releaseConnection(context.channel)
@@ -109,6 +111,7 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
 
   package func errorCaught(context: ChannelHandlerContext, error: any Error) {
     cancelTimeouts()
+    requestBody = nil
     responseTask?.cancel()
     if responseTask == nil { releaseRequest() }
     context.close(promise: nil)
@@ -183,31 +186,29 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
       return
     }
 
-    let capacity = min(contentLength, configuration.maximumRequestBodyBytes)
+    requestBody = context.channel.allocator.buffer(capacity: min(contentLength, 16 * 1_024))
     inputState = .receiving(
       RequestState(
         head: head,
         authentication: authentication,
         sessionID: head.headers.first(name: HTTPHeaderName.sessionID),
         isGeminiCloud: isGeminiCloud,
-        cloudGeneration: cloudGeneration,
-        body: context.channel.allocator.buffer(capacity: capacity),
-        byteCount: 0
+        cloudGeneration: cloudGeneration
       )
     )
     scheduleBodyTimeout(context: context)
   }
 
   private func receiveBody(_ body: inout ByteBuffer, context: ChannelHandlerContext) {
-    guard case .receiving(var request) = inputState else { return }
-    let (nextCount, overflowed) = request.byteCount.addingReportingOverflow(body.readableBytes)
+    guard case .receiving = inputState, let byteCount = requestBody?.readableBytes else { return }
+    let (nextCount, overflowed) = byteCount.addingReportingOverflow(body.readableBytes)
     guard !overflowed, nextCount <= configuration.maximumRequestBodyBytes else {
       reject(status: .payloadTooLarge, context: context)
       return
     }
-    request.byteCount = nextCount
-    request.body.writeBuffer(&body)
-    inputState = .receiving(request)
+    // Mutate the sole buffer in place. Copying it out of the request state before
+    // each write would retain its previous storage and copy the accumulated prefix.
+    requestBody?.writeBuffer(&body)
   }
 
   private func receiveEnd(context: ChannelHandlerContext) {
@@ -220,7 +221,6 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
       let channel = context.channel
       let eventLoop = context.eventLoop
       activeResponseSessionID = request.sessionID
-      scheduleResponseTimeout(channel: channel, eventLoop: eventLoop, request: request)
       let lease = requestLease
       requestLease = nil
       guard let lease else {
@@ -228,20 +228,27 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         return
       }
       if request.head.method == .GET && isOAuthProtectedResourceRoute(request.head.uri) {
+        requestBody = nil
         serveOAuthProtectedResource(channel: channel, context: context, lease: lease)
         return
       }
+      let body: Data? = requestBody.flatMap { buffer in
+        buffer.readableBytes == 0 ? nil : buffer.withUnsafeReadableBytes { Data($0) }
+      }
+      requestBody = nil
+      scheduleResponseTimeout(channel: channel, eventLoop: eventLoop, request: request, body: body)
       nonisolated(unsafe) let sendableContext = context
       responseTask = Task {
         await handle(
           request,
+          body: body,
           channel: channel,
           eventLoop: eventLoop,
           context: sendableContext,
           lease: lease
         )
       }
-    case .rejecting:
+    case .rejecting, .closing:
       break
     case .waiting, .responding:
       reject(status: .badRequest, context: context)
@@ -250,13 +257,14 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
 
   private func handle(
     _ state: RequestState,
+    body: Data?,
     channel: any Channel,
     eventLoop: any EventLoop,
     context: ChannelHandlerContext,
     lease: MCPHTTPRequestLease
   ) async {
     defer { lease.release() }
-    let request = makeRequest(state)
+    let request = makeRequest(state, body: body)
     let response: MCP.HTTPResponse
     if state.isGeminiCloud && configuration.geminiCloudAccessGate?.isEnabled != true {
       response = .error(statusCode: 503, .internalError("MCP client unavailable"))
@@ -272,6 +280,7 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
       }
     }.get()
     do {
+      try Task.checkCancellation()
       try await write(
         response,
         sessionID: sessionID,
@@ -279,11 +288,11 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         keepAlive: state.head.isKeepAlive,
         channel: channel
       )
-      await responseFinished(
+      try await finishResponse(
         keepAlive: state.head.isKeepAlive,
-        eventLoop: eventLoop,
         context: context,
-        channel: channel
+        channel: channel,
+        lease: lease
       )
     } catch {
       let disconnected = Task.isCancelled || !channel.isActive
@@ -330,7 +339,6 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
       } catch {
         throw error
       }
-      try await writeEnd(channel: channel)
 
     default:
       let body = response.bodyData
@@ -349,7 +357,6 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
       if let body, !body.isEmpty {
         try await writeBody(body, flush: true, channel: channel)
       }
-      try await writeEnd(channel: channel)
       await notifyEmission(
         sessionID: sessionID,
         byteCount: body?.count ?? 0,
@@ -403,39 +410,43 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
     }
   }
 
-  private func writeEnd(channel: any Channel) async throws {
-    guard !Task.isCancelled, channel.isActive else { return }
-    try await channel.writeAndFlush(HTTPServerResponsePart.end(nil)).get()
-    let sendableSelf = self
-    try await channel.eventLoop.submit {
-      sendableSelf.responseTimeout?.cancel()
-      sendableSelf.responseTimeout = nil
-      sendableSelf.activeResponseSessionID = nil
-      sendableSelf.inputState = .waiting
-      sendableSelf.responseTask = nil
-    }.get()
-  }
-
-  private func responseFinished(
+  private func finishResponse(
     keepAlive: Bool,
-    eventLoop: any EventLoop,
     context: ChannelHandlerContext,
-    channel: any Channel
-  ) async {
-    guard keepAlive else {
-      try? await channel.close().get()
-      return
-    }
+    channel: any Channel,
+    lease: MCPHTTPRequestLease
+  ) async throws {
+    try Task.checkCancellation()
     nonisolated(unsafe) let sendableContext = context
-    try? await eventLoop.submit {
-      guard sendableContext.channel.isActive else { return }
-      _ = sendableContext.channel.setOption(ChannelOptions.autoRead, value: true)
-      sendableContext.read()
-      self.scheduleHeaderTimeout(context: sendableContext)
+    try await channel.eventLoop.flatSubmit { () -> EventLoopFuture<Void> in
+      guard channel.isActive, case .responding = self.inputState else {
+        return channel.eventLoop.makeFailedFuture(MCPHTTPWriteError.channelClosed)
+      }
+      self.responseTimeout?.cancel()
+      self.responseTimeout = nil
+      self.activeResponseSessionID = nil
+      self.responseTask = nil
+      self.inputState = keepAlive ? .waiting : .closing
+      // The completed body has flushed. NIO may synchronously deliver buffered
+      // pipelined requests while writing .end, so clear the old state and lease first.
+      lease.release()
+      let end = channel.writeAndFlush(HTTPServerResponsePart.end(nil))
+      if keepAlive, case .waiting = self.inputState {
+        self.scheduleHeaderTimeout(context: sendableContext)
+      }
+      switch self.inputState {
+      case .waiting, .receiving:
+        _ = channel.setOption(ChannelOptions.autoRead, value: true)
+        sendableContext.read()
+      case .responding, .rejecting, .closing:
+        break
+      }
+      return end
     }.get()
+    if !keepAlive { try? await channel.close().get() }
   }
 
-  private func makeRequest(_ state: RequestState) -> AuthenticatedMCPRequest {
+  private func makeRequest(_ state: RequestState, body: Data?) -> AuthenticatedMCPRequest {
     var headers: [String: String] = [:]
     for (name, value) in state.head.headers {
       guard name.lowercased() != MCPHTTPConfiguration.tunnelAuthenticationHeader.lowercased(),
@@ -457,12 +468,11 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         headers[MCPTrustedContextHeaders.cloudGeneration] = String(generation)
       }
     }
-    let body = state.body.getBytes(at: 0, length: state.body.readableBytes).map { Data($0) }
     return AuthenticatedMCPRequest(
       request: MCP.HTTPRequest(
         method: state.head.method.rawValue,
         headers: headers,
-        body: body?.isEmpty == true ? nil : body,
+        body: body,
         path: state.head.uri
       ),
       clientID: state.authentication.clientID,
@@ -477,6 +487,7 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
   ) {
     cancelTimeouts()
     inputState = .rejecting
+    requestBody = nil
     releaseRequest()
     guard hasSeenRequestHead else {
       context.close(promise: nil)
@@ -628,15 +639,17 @@ package final class MCPHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
   private func scheduleResponseTimeout(
     channel: any Channel,
     eventLoop: any EventLoop,
-    request: RequestState
+    request: RequestState,
+    body: Data?
   ) {
     responseTimeout?.cancel()
-    let body = Data(request.body.readableBytesView)
-    let duration =
-      request.head.method == .POST
-      ? MCPHTTPResponseDeadline.duration(
+    let duration: Duration
+    if request.head.method == .POST, let body {
+      duration = MCPHTTPResponseDeadline.duration(
         body: body, defaultDuration: configuration.responseDeadline)
-      : configuration.responseDeadline
+    } else {
+      duration = configuration.responseDeadline
+    }
     let delay = TimeAmount(duration)
     responseTimeout = eventLoop.scheduleTask(in: delay) { [weak self] in
       guard let self, case .responding = self.inputState else { return }

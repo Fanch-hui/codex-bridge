@@ -16,28 +16,56 @@ extension BridgeServiceApplication {
     guard let agentRegistry else { return MCPAgentList(agents: []) }
     // 摘要不使用运行时工件；启用项随后由 refreshForDisplay 按完整记录校验。
     let persistedRecords = try await agentRegistry.installations(includeRuntimeArtifacts: false)
-    var records: [ServiceAgentInstallationRecord] = []
-    records.reserveCapacity(persistedRecords.count)
-    for record in persistedRecords {
-      try Self.checkDeadline(deadline)
-      guard record.isEnabled else {
-        records.append(record)
-        continue
-      }
-      do {
-        records.append(
-          try await agentRegistry.refreshForDisplay(installationID: record.id)
-        )
-      } catch {
-        records.append(
-          try await agentRegistry.installation(id: record.id, includeRuntimeArtifacts: false)
-            ?? record)
+    let enabled = persistedRecords.enumerated().filter { $0.element.isEnabled }
+    let byProvider = Dictionary(grouping: enabled, by: { $0.element.providerID })
+    let groups = byProvider.values.sorted { $0[0].offset < $1[0].offset }
+    var records = persistedRecords
+    // Different providers can validate independently. Keep each provider's
+    // installations in order and limit concurrent native probes.
+    for groupStart in stride(from: 0, to: groups.count, by: 4) {
+      let groupEnd = min(groupStart + 4, groups.count)
+      try await withThrowingTaskGroup(
+        of: [(Int, ServiceAgentInstallationRecord)].self
+      ) { group in
+        for installations in groups[groupStart..<groupEnd] {
+          group.addTask {
+            var results: [(Int, ServiceAgentInstallationRecord)] = []
+            for (index, record) in installations {
+              let latest = try await Self.agentRecordForDisplay(
+                record, registry: agentRegistry, deadline: deadline)
+              results.append((index, latest))
+            }
+            return results
+          }
+        }
+        for try await batch in group {
+          for (index, record) in batch {
+            records[index] = record
+          }
+        }
       }
     }
     try Self.checkDeadline(deadline)
     return MCPAgentList(
       agents: records.map { Self.agentSummary($0, formatter: iso8601) }
     )
+  }
+
+  private static func agentRecordForDisplay(
+    _ record: ServiceAgentInstallationRecord,
+    registry: ServiceAgentRegistry,
+    deadline: ContinuousClock.Instant
+  ) async throws -> ServiceAgentInstallationRecord {
+    try Task.checkCancellation()
+    try checkDeadline(deadline)
+    do {
+      return try await registry.refreshForDisplay(installationID: record.id)
+    } catch is CancellationError {
+      throw CancellationError()
+    } catch {
+      return try await registry.installation(id: record.id, includeRuntimeArtifacts: false)
+        ?? record
+    }
   }
 
   /// One installation's summary from its stored record, without the artifact revalidation that

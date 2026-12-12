@@ -212,6 +212,7 @@
 
     private func enqueueServiceChangeRefresh(generation: UInt64) {
       guard isCurrentConnection(generation) else { return }
+      onServiceChanged?()
       serviceChangeRefreshPending = true
       guard serviceChangeRefreshTask == nil else { return }
       serviceChangeRefreshTask = Task { [weak self] in

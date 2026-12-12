@@ -391,6 +391,8 @@
     var key = session ? keyOf(session) : row;
     if (cell.key !== key) {
       if (cell.blank === "draft") draftOf(cell.index).unmount();
+      var incremental = global.CodexBridgeDesktopWorkbenchConversationIncremental;
+      if (incremental) incremental.dispose(cell.body);
       cell.key = key; cell.detail = null; cell.inputs = null; cell.following = true; cell.blank = null;
       S.clear(cell.body); cell.conversation = null;
       S.clear(cell.composer); cell.form = null;

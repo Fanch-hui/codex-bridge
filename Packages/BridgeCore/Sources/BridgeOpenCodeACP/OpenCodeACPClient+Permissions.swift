@@ -45,6 +45,15 @@ extension OpenCodeACPClient {
       )
       return
     }
+    guard publishesEvents else {
+      try? await send(
+        ACPWireMessage(
+          id: id,
+          result: .object(["outcome": .object(["outcome": .string("cancelled")])])
+        )
+      )
+      return
+    }
 
     do {
       let request = try Self.parsePermissionRequest(

@@ -19,27 +19,54 @@ extension BridgeServiceApplication {
         group.addTask { [weak self] in
           for await _ in taskChanges {
             guard !Task.isCancelled, let self else { return }
-            await self.drainQueuedTasks()
+            await self.requestQueuedTaskDrain()
           }
         }
         group.addTask { [weak self] in
           for await _ in workspaceChanges {
             guard !Task.isCancelled, let self else { return }
-            await self.drainQueuedTasks()
+            await self.requestQueuedTaskDrain()
           }
         }
         await group.waitForAll()
       }
     }
-    Task { [weak self] in await self?.drainQueuedTasks() }
+    requestQueuedTaskDrain()
   }
 
   public func stopTaskQueueProcessor() {
     taskQueueProcessor?.cancel()
     taskQueueProcessor = nil
+    taskQueueDrainRequested = false
   }
 
   func drainQueuedTasks() async {
+    await requestQueuedTaskDrain().value
+  }
+
+  // Task, workspace, and catalog updates all wake the same drain. Remember any
+  // wake-up received during a pass so that changes after its query are not lost.
+  @discardableResult
+  func requestQueuedTaskDrain() -> Task<Void, Never> {
+    taskQueueDrainRequested = true
+    if let taskQueueDrain { return taskQueueDrain }
+    let drain = Task { [weak self] in
+      guard let self else { return }
+      await self.processQueuedTaskDrains()
+    }
+    taskQueueDrain = drain
+    return drain
+  }
+
+  private func processQueuedTaskDrains() async {
+    defer { taskQueueDrain = nil }
+    while taskQueueDrainRequested {
+      taskQueueDrainRequested = false
+      await drainQueuedTasksOnce()
+    }
+  }
+
+  private func drainQueuedTasksOnce() async {
     guard let queued = try? await tasks.queuedTasks(limit: 500) else { return }
     for task in queued {
       do {

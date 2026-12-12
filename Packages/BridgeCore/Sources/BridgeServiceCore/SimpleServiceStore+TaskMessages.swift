@@ -44,19 +44,22 @@ extension SimpleServiceStore {
     }
     do {
       return try database.read { db in
+        var arguments: StatementArguments = [taskID.rawValue]
+        if let beforeMessageID { arguments += [beforeMessageID] }
+        arguments += [limit]
         let rows = try Row.fetchAll(
           db,
           sql: """
             SELECT * FROM (
               SELECT * FROM bridge_service_task_messages
               WHERE task_id = ?
-                AND (? IS NULL OR message_id < ?)
+                \(beforeMessageID == nil ? "" : "AND message_id < ?")
               ORDER BY message_id DESC
               LIMIT ?
             )
             ORDER BY message_id ASC
             """,
-          arguments: [taskID.rawValue, beforeMessageID, beforeMessageID, limit]
+          arguments: arguments
         )
         return try rows.map(Self.decodeTaskMessage)
       }

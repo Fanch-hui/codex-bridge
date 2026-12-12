@@ -61,8 +61,6 @@
         }
         let completion = IPCResponseCompletion(continuation)
         var registered = false
-        let frameKind: UInt8
-        let wirePayload: Data
         let allocatedTag: UInt64
         if multiplexed {
           allocatedTag = lock.withLock {
@@ -71,15 +69,13 @@
             if nextTag == 0 { nextTag = 1 }
             return tag
           }
-          frameKind = ServiceFrameKind.multiplexedRequest
-          wirePayload = ServiceMultiplexedFrame.encode(tag: allocatedTag, payload: data)
         } else {
           allocatedTag = 0
-          frameKind = ServiceFrameKind.legacyRequest
-          wirePayload = data
         }
+        let kind =
+          multiplexed ? ServiceFrameKind.multiplexedRequest : ServiceFrameKind.legacyRequest
         do {
-          try active.writeFrame(kind: frameKind, payload: wirePayload) {
+          try active.writeFrame(kind: kind, payload: data, tag: multiplexed ? allocatedTag : nil) {
             try lock.withLock {
               guard !invalidated, channel === active else { throw LinuxSocketError.closed }
               let entry = Pending(channel: active, completion: completion)
@@ -133,41 +129,51 @@
           throw LinuxSocketError.invalidIdentity
         }
         channel = opened
-        let reader = Thread { [weak self, opened] in self?.readLoop(opened) }
+        let reader = Thread { [weak self, opened] in
+          // Hold the transport while routing a frame, not while waiting for traffic.
+          while let frame = try? opened.readFrame() {
+            guard self?.deliver(frame, from: opened) == true else { break }
+          }
+          if let self {
+            self.retire(opened)
+          } else {
+            opened.close()
+          }
+        }
         reader.name = "codex-bridge.socket-client"
         reader.start()
         return opened
       }
     }
 
-    private func readLoop(_ active: LinuxSocketChannel) {
-      defer { retire(active) }
-      while let frame = try? active.readFrame() {
-        switch frame.kind {
-        case ServiceFrameKind.legacyResponse:
-          let response = lock.withLock { () -> Pending? in
-            guard let index = pendingFIFO.firstIndex(where: { $0.channel === active }) else {
-              return nil
-            }
-            return pendingFIFO.remove(at: index)
+    private func deliver(
+      _ frame: (kind: UInt8, payload: Data), from active: LinuxSocketChannel
+    ) -> Bool {
+      switch frame.kind {
+      case ServiceFrameKind.legacyResponse:
+        let response = lock.withLock { () -> Pending? in
+          guard let index = pendingFIFO.firstIndex(where: { $0.channel === active }) else {
+            return nil
           }
-          response?.completion.resume(returning: frame.payload)
-        case ServiceFrameKind.multiplexedResponse:
-          guard let (tag, body) = ServiceMultiplexedFrame.decode(frame.payload) else { return }
-          let response = lock.withLock { () -> Pending? in
-            multiplexedConfirmed = true
-            guard channel === active, let entry = pendingTagged[tag], entry.channel === active
-            else { return nil }
-            return pendingTagged.removeValue(forKey: tag)
-          }
-          response?.completion.resume(returning: body)
-        case ServiceFrameKind.streamPush:
-          let callback = lock.withLock { channel === active ? handler : nil }
-          callback?(frame.payload)
-        default:
-          return
+          return pendingFIFO.remove(at: index)
         }
+        response?.completion.resume(returning: frame.payload)
+      case ServiceFrameKind.multiplexedResponse:
+        guard let (tag, body) = ServiceMultiplexedFrame.decode(frame.payload) else { return false }
+        let response = lock.withLock { () -> Pending? in
+          guard channel === active else { return nil }
+          multiplexedConfirmed = true
+          guard let entry = pendingTagged[tag], entry.channel === active else { return nil }
+          return pendingTagged.removeValue(forKey: tag)
+        }
+        response?.completion.resume(returning: body)
+      case ServiceFrameKind.streamPush:
+        let callback = lock.withLock { channel === active ? handler : nil }
+        callback?(frame.payload)
+      default:
+        return false
       }
+      return true
     }
 
     private func retire(_ active: LinuxSocketChannel) {

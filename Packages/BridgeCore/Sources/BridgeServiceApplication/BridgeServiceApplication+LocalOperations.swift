@@ -143,7 +143,7 @@ extension BridgeServiceApplication {
     var canOpenNative: [TaskID: Bool] = [:]
     for record in records {
       canOpenNative[record.id] = try await canOpenDeepSeekDesktopTask(record)
-      if let info = try await tasks.queueInfo(taskID: record.id) {
+      if record.isQueued, let info = try await tasks.queueInfo(taskID: record.id) {
         queueInfos[record.id] = info
       }
     }

@@ -15,7 +15,9 @@
     }
   }
 
-  final class XPCServiceTransport: IPCReadDeadlineTransport, @unchecked Sendable {
+  final class XPCServiceTransport: IPCReadDeadlineTransport, IPCTypedRequestTransport,
+    @unchecked Sendable
+  {
     private let connection: NSXPCConnection
     private let lock = NSLock()
     private var streamHandlerStore: (@Sendable (Data) -> Void)?
@@ -72,13 +74,27 @@
     }
 
     func perform(_ data: Data, readResponseTimeout: TimeInterval?) async throws -> Data {
+      try await perform(
+        data, readResponseTimeout: readResponseTimeout,
+        fallbackTimeout: { Self.responseTimeout(for: data) })
+    }
+
+    func perform(_ data: Data, request: IPCClientRequestMetadata) async throws -> Data {
+      try await perform(
+        data, readResponseTimeout: request.operation.workbenchReadResponseTimeout,
+        fallbackTimeout: { Self.responseTimeout(for: request) })
+    }
+
+    private func perform(
+      _ data: Data, readResponseTimeout: TimeInterval?, fallbackTimeout: () -> TimeInterval
+    ) async throws -> Data {
       try await withCheckedThrowingContinuation { continuation in
         let completion = IPCResponseCompletion(continuation)
         if let readResponseTimeout {
           completion.scheduleTimeout(after: readResponseTimeout, throwing: ServiceResponseTimeout())
         } else {
           completion.scheduleTimeout(
-            after: Self.responseTimeout(for: data), throwing: BridgeServiceClientError.unavailable
+            after: fallbackTimeout(), throwing: BridgeServiceClientError.unavailable
           ) {
             [weak self] in self?.invalidate()
           }
@@ -99,12 +115,26 @@
 
     static func responseTimeout(for data: Data) -> TimeInterval {
       guard let request = try? BridgeServiceIPCCodec.decodeRequest(data) else { return 120 }
+      var metadata = IPCClientRequestMetadata(operation: request.operation)
+      switch request.operation {
+      case .providerGateway:
+        metadata.providerAction =
+          (try? BridgeServiceIPCCodec.payload(
+            IPCProviderGatewayRequest.self, from: request))?.action
+      case .manageDeepSeekHarnessDesktop:
+        metadata.installsDesktopConnector =
+          (try? BridgeServiceIPCCodec.payload(
+            DeepSeekHarnessDesktopRequest.self, from: request))?.action == .installConnector
+      default:
+        break
+      }
+      return responseTimeout(for: metadata)
+    }
+
+    static func responseTimeout(for request: IPCClientRequestMetadata) -> TimeInterval {
       if request.operation == .status { return 3 }
-      if request.operation == .providerGateway,
-        let payload = try? BridgeServiceIPCCodec.payload(
-          IPCProviderGatewayRequest.self, from: request)
-      {
-        switch payload.action {
+      if request.operation == .providerGateway, let action = request.providerAction {
+        switch action {
         case "plugins.install", "plugins.update":
           // Installation can prepare Bun and install a package sequentially.
           return 2100
@@ -118,9 +148,7 @@
         }
       }
       guard request.operation == .manageDeepSeekHarnessDesktop,
-        let payload = try? BridgeServiceIPCCodec.payload(
-          DeepSeekHarnessDesktopRequest.self, from: request),
-        payload.action == .installConnector
+        request.installsDesktopConnector
       else { return 120 }
       // Include installation preflight and receipt delivery after the subprocess deadline.
       return TimeInterval(AgentSetupProcessLimits.maximumConnectorRunSeconds + 60)

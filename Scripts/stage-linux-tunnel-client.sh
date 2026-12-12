@@ -3,21 +3,21 @@ set -euo pipefail
 
 architecture="$1"
 destination="$2"
-version=0.0.19
+version=0.0.23
 case "$architecture" in
   x64)
     upstream_architecture=amd64
-    expected=9ee9448592345a9dd1517fb79791ab54d24f051142eb92bcbe8cd355effc9142
-    binary_digest=56d0120886ce91bfe31e7a5600f6a6594199a02e9b3eac671d5da0d7480c97a3
-    licenses_digest=338065faea9beccb5d218b4141a7876e3f18bee34a0844ee33001f1229bc6650
-    sbom_digest=a5415c26c53c03cb5af470801dc89075670aea6b910a6107f983fa61798ba33d
+    expected=efec9415c4a565f569d93cb535782428bf53d0ec9566afbb80a352e8525c192f
+    binary_digest=6e70d8b256390aa4b7382a5a621eb48450e96606700c43e1afa438539c8dd906
+    licenses_digest=5ac2c4358c4c7c24a86e7867b941f94fbe02925af27f50bf83320f2535a3a042
+    sbom_digest=90c26aa380cc91d9ad46b475552d92ea4a8bb8c3633ed3c26c4bfc534e1e7962
     machine=62 ;;
   arm64)
     upstream_architecture=arm64
-    expected=5a19e556c4a8736ab7a6fde6f0568f6e7411fa2dff21186fc15bc30e9b98a603
-    binary_digest=8a50b25d6055bc6e3e3a5c18c098637ab2be63f6e453b8ebebd02433deadba04
-    licenses_digest=ae12231037484059009e2d2b590f9f684660910e07e2a7689af800983abd87da
-    sbom_digest=d1536161cf51b1383d09feb16c4a3f2c8071d1b215d98a6d98f4abaa91a9d4f7
+    expected=eb2613d8d6dbcfdb6ed1babf9e7cedb031a4294e9ebddeead74b59621a06787a
+    binary_digest=e1377314e2488f8a51a5a27243f380164c2b92a40e1ae34e1f1a9b4908c4ff49
+    licenses_digest=1ce4e8c899c7fcc330f95a59936b2fbcf0b8f3a0dc880e1485fe20eec82fe00b
+    sbom_digest=01ae8048b7eb7750fcd5446c9a3b7e345ad2a86baed59b73fa7bee90e4912e37
     machine=183 ;;
   *) echo "Architecture must be x64 or arm64." >&2; exit 1 ;;
 esac

@@ -14,6 +14,7 @@
     private var closed = false
     private var handleClosed = false
     private var hasReceivedFrame = false
+    private var readerThreadID: DWORD?
 
     init(handle: HANDLE, io: NamedPipeOverlappedIO) {
       self.handle = handle
@@ -34,7 +35,9 @@
     }
 
     func start(reader: @escaping @Sendable () -> Void) {
-      let thread = Thread {
+      let thread = Thread { [self] in
+        lifecycleLock.withLock { readerThreadID = GetCurrentThreadId() }
+        defer { lifecycleLock.withLock { readerThreadID = nil } }
         reader()
       }
       thread.name = "codex-bridge.pipe-reader"
@@ -48,15 +51,12 @@
     func writeFrame(
       kind: UInt8,
       payload: Data,
+      tag: UInt64?,
       beforeWrite: () -> Bool
     ) throws {
-      var frame = Data([kind])
-      var length = UInt32(payload.count).littleEndian
-      withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
-      frame.append(payload)
-
       writeLock.lock()
       defer { writeLock.unlock() }
+      let frame = try ServiceWireFrame.encode(kind: kind, payload: payload, tag: tag)
       lifecycleLock.lock()
       guard !closed else {
         lifecycleLock.unlock()
@@ -100,6 +100,7 @@
     func cancelAndClose(waitForReader: Bool) {
       lifecycleLock.lock()
       let shouldCancel = !closed
+      let calledFromReader = readerThreadID == GetCurrentThreadId()
       closed = true
       lifecycleLock.unlock()
 
@@ -108,7 +109,9 @@
         _ = CancelIoEx(handle, nil)
       }
       io.waitForTransfersDrained()
-      if waitForReader {
+      // A stream callback can invalidate the transport on the reader itself.
+      // Waiting here would prevent it from ever signalling that it has exited.
+      if waitForReader && !calledFromReader {
         io.waitForReaderExit()
       }
       closeHandleIfNeeded()

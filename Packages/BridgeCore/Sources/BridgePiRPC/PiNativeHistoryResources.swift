@@ -16,5 +16,5 @@ struct PiNativeHistoryResources {
     return Self(script: script)
   }
 
-  static let expectedSHA256 = "54123917d1d58b4fa5ff523a8f0e13285e2c8b726ebd2a987d7c07e15c851d79"
+  static let expectedSHA256 = "8c507b72c25737c5999cda797137d5d269a587b7ea3b4a0ca14c51a9d8cf2f50"
 }

@@ -56,6 +56,8 @@ extension ExecutionSession {
       await receiveAgentMessageDelta(notification)
     case "item/reasoning/textDelta":
       await receiveReasoningTextDelta(notification)
+    case "item/reasoning/summaryTextDelta":
+      await receiveReasoningSummaryTextDelta(notification)
     case "item/mcpToolCall/progress":
       await receiveMcpToolCallProgress(notification)
     case "turn/completed":

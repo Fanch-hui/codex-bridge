@@ -108,6 +108,13 @@ extension ServiceExternalApplications {
     var warnings: [ACPJSONValue] =
       purpose == "model" && scope == "project"
       ? [.string("项目配置包含 Bridge 访问凭据，请勿提交到版本库。")] : []
+    if agent == .codex && purpose == "model" && scope == "project" {
+      warnings.append(
+        .string(
+          "新版 Codex CLI 会忽略项目级 .codex/config.toml 中的 model_provider / model_providers，"
+            + "建议使用全局配置。"
+        ))
+    }
     if agent == .codexDesktop && purpose == "model" && client.preserveOfficialLogin {
       warnings.append(
         .string("默认供应商配置会同时影响 Codex 桌面版和共用此配置的 CLI。"))

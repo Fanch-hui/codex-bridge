@@ -111,7 +111,7 @@ extension OpenCodeACPProvider {
         binding: binding,
         projectRoot: launch.process.workingDirectory
       )
-      let initialSequence = await connected.eventSequence
+      let initialSequence = await connected.beginEventDelivery()
       let execution = OpenCodeACPExecution(
         client: connected,
         normalizer: normalizer,
@@ -156,7 +156,8 @@ extension OpenCodeACPProvider {
       transport: transport,
       clientInfo: configuration.clientInfo,
       requestTimeout: configuration.requestTimeout,
-      eventBufferLimit: configuration.eventBufferLimit
+      eventBufferLimit: configuration.eventBufferLimit,
+      publishesEvents: false
     )
   }
 

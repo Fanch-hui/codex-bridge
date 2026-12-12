@@ -9,8 +9,8 @@
     var menu = S.node("div", "dsh-chat-menu");
     menu.hidden = true;
     var root = S.node("div", "dsh-embedded-action-dialogs");
-    var commandRows = [], commandScope = "", commandLoading = false, commandPicker = null;
-    var skillRows = [], skillScope = "", skillLoading = false;
+    var commandRows = [], commandScope = "", commandLoading = null, commandPicker = null;
+    var skillRows = [], skillScope = "", skillLoading = null;
 
     function update(next) {
       var previous = context;
@@ -20,8 +20,8 @@
       if (previous.sessionID !== context.sessionID || previous.projectID !== context.projectID
         || previous.connected && !context.connected) {
         generation++;
-        commandRows = []; commandScope = ""; commandLoading = false;
-        skillRows = []; skillScope = ""; skillLoading = false;
+        commandRows = []; commandScope = ""; commandLoading = null;
+        skillRows = []; skillScope = ""; skillLoading = null;
         if (commandPicker) commandPicker.hide();
       }
       if (commandPicker && (context.running || context.pending || !context.connected)) commandPicker.hide();
@@ -48,9 +48,9 @@
     function loadCommands() {
       var id = context.sessionID, ticket = generation, scope = JSON.stringify([id, ticket]);
       if (!context.connected) return Promise.resolve([]);
-      if (commandScope === scope && (commandRows.length || commandLoading)) return Promise.resolve(commandRows);
-      commandScope = scope; commandLoading = true;
-      return T.call("commands.list", id ? { sessionId: id } : {}).then(function (value) {
+      if (commandScope === scope) return commandLoading || Promise.resolve(commandRows);
+      commandScope = scope;
+      commandLoading = T.call("commands.list", id ? { sessionId: id } : {}).then(function (value) {
         if (ticket !== generation || id !== context.sessionID) return [];
         var rows = value && (Array.isArray(value.items) ? value.items : Array.isArray(value.value) ? value.value : []);
         commandRows = rows.filter(function (row) {
@@ -62,15 +62,16 @@
         if (options.onError) options.onError(error);
         return [];
       }).finally(function () {
-        if (ticket === generation && id === context.sessionID) commandLoading = false;
+        if (ticket === generation && id === context.sessionID) commandLoading = null;
       });
+      return commandLoading;
     }
     function loadSkills() {
       var id = context.sessionID, pid = context.projectID, ticket = generation;
       var scope = JSON.stringify([id, pid, ticket]);
       if (!context.connected) return Promise.resolve([]);
-      if (skillScope === scope && (skillRows.length || skillLoading)) return Promise.resolve(skillRows);
-      skillScope = scope; skillLoading = true;
+      if (skillScope === scope) return skillLoading || Promise.resolve(skillRows);
+      skillScope = scope;
       var request;
       if (id) {
         request = T.call("skills.list", { sessionId: id }).then(function (value) {
@@ -80,7 +81,7 @@
         });
       } else {
         var hub = global.CodexBridgeDesktopSkillHubTransport;
-        if (!hub) { skillLoading = false; return Promise.resolve([]); }
+        if (!hub) { skillLoading = null; return Promise.resolve([]); }
         request = hub.call("snapshot", { projectID: pid || null }).then(function (snap) {
           return S.safeArray(snap && snap.skills).filter(function (item) {
             return item && item.effectiveUserInvocable !== false;
@@ -89,7 +90,7 @@
           });
         });
       }
-      return request.then(function (rows) {
+      skillLoading = request.then(function (rows) {
         if (ticket !== generation || id !== context.sessionID || pid !== context.projectID) return [];
         skillRows = rows.filter(function (row) {
           return row && typeof row.name === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.name);
@@ -99,8 +100,9 @@
         if (ticket === generation && id === context.sessionID && pid === context.projectID) skillScope = "";
         return [];
       }).finally(function () {
-        if (ticket === generation && id === context.sessionID && pid === context.projectID) skillLoading = false;
+        if (ticket === generation && id === context.sessionID && pid === context.projectID) skillLoading = null;
       });
+      return skillLoading;
     }
 
     function isCommand(text) {
@@ -122,7 +124,7 @@
           options.onCommandStatus(id, result.text || (result.kind === "error" ? "命令执行失败。" : "命令已完成。"));
         }
         notify(options.onSessionsChanged);
-        return true;
+        return result.kind !== "error";
       }).catch(function (error) {
         if (ticket === generation && id === context.sessionID && options.onCommandStatus) {
           options.onCommandStatus(id, error && error.message || "命令执行失败。");
@@ -144,7 +146,7 @@
         var result = execution.result;
         if (options.onCommandStatus) options.onCommandStatus(id, result.text || (result.kind === "error" ? "命令执行失败。" : "命令已完成。"));
         notify(options.onSessionsChanged);
-        return true;
+        return result.kind !== "error";
       }).catch(function (error) {
         if (ticket === generation && id && options.onCommandStatus) {
           options.onCommandStatus(id, error && error.message || "命令执行失败。");
@@ -200,8 +202,11 @@
       function updateList() {
         var next = match();
         if (!next || !context.connected || context.running || context.pending) { hide(); return; }
-        current = next; renderList();
-        Promise.all([loadCommands(), loadSkills()]).then(function () { if (current) renderList(); });
+        if (!current && !skillLoading && !skillRows.length) skillScope = "";
+        current = next;
+        var ready = Promise.all([loadCommands(), loadSkills()]);
+        renderList();
+        if (commandLoading || skillLoading) ready.then(function () { if (current === next) renderList(); });
       }
       function keydown(event) {
         if (list.hidden || global.CodexBridgeDesktopPageSupport.isIMEKeyEvent(event)) return false;

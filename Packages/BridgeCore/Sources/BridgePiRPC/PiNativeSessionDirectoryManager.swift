@@ -159,7 +159,10 @@ public struct PiNativeSessionDirectoryManager: AgentNativeSessionDirectoryManagi
         to: &environment, from: configuration.sourceEnvironment)
       environment["USERPROFILE"] = home
     #endif
-    for key in ["USER", "LOGNAME", "LANG", "LC_ALL", "TEMP", "TMP", "TMPDIR"] {
+    let inheritedKeys = [
+      "USER", "LOGNAME", "LANG", "LC_ALL", "TEMP", "TMP", "TMPDIR", "PI_CODING_AGENT_DIR",
+    ]
+    for key in inheritedKeys {
       if let value = configuration.sourceEnvironment[key], !value.contains("\0"),
         value.utf8.count <= 32 * 1_024
       {

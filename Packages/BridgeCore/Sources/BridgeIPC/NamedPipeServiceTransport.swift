@@ -86,8 +86,6 @@
         let completion = IPCResponseCompletion(continuation)
 
         var registered = false
-        let frameKind: UInt8
-        let wirePayload: Data
         let allocatedTag: UInt64
         if multiplexed {
           allocatedTag = lock.withLock {
@@ -96,16 +94,16 @@
             if nextTag == 0 { nextTag = 1 }
             return tag
           }
-          frameKind = ServiceFrameKind.multiplexedRequest
-          wirePayload = ServiceMultiplexedFrame.encode(tag: allocatedTag, payload: data)
         } else {
           allocatedTag = 0
-          frameKind = ServiceFrameKind.legacyRequest
-          wirePayload = data
         }
+        let kind =
+          multiplexed ? ServiceFrameKind.multiplexedRequest : ServiceFrameKind.legacyRequest
 
         do {
-          try state.writeFrame(kind: frameKind, payload: wirePayload) { [weak self] in
+          try state.writeFrame(
+            kind: kind, payload: data, tag: multiplexed ? allocatedTag : nil
+          ) { [weak self] in
             guard let self else { return false }
             lock.lock()
             defer { lock.unlock() }
@@ -197,12 +195,15 @@
         }
         currentState = state
         state.start { [weak self, state] in
-          guard let self else {
-            state.cancelAndClose(waitForReader: false)
-            state.io.signalReaderExited()
-            return
+          defer { state.io.signalReaderExited() }
+          while !state.isClosed, let frame = state.readFrame() {
+            guard self?.deliver(frame, from: state) == true else { break }
           }
-          self.readLoop(state)
+          if let self {
+            self.retire(state, waitForReader: false)
+          } else {
+            state.cancelAndClose(waitForReader: false)
+          }
         }
         lock.unlock()
         return state
@@ -244,22 +245,10 @@
       }
     }
 
-    private func readLoop(_ state: NamedPipeConnectionState) {
-      defer { state.io.signalReaderExited() }
-      while !state.isClosed {
-        guard let frame = state.readFrame() else {
-          state.cancelAndClose(waitForReader: false)
-          retire(state, waitForReader: false)
-          return
-        }
-        deliver(frame, from: state)
-      }
-    }
-
     private func deliver(
       _ frame: (kind: UInt8, payload: Data),
       from state: NamedPipeConnectionState
-    ) {
+    ) -> Bool {
       switch frame.kind {
       case ServiceFrameKind.legacyResponse:
         lock.lock()
@@ -268,16 +257,13 @@
         lock.unlock()
         response?.completion.resume(returning: frame.payload)
       case ServiceFrameKind.multiplexedResponse:
-        guard let (tag, body) = ServiceMultiplexedFrame.decode(frame.payload) else {
-          state.cancelAndClose(waitForReader: false)
-          retire(state, waitForReader: false)
-          return
-        }
+        guard let (tag, body) = ServiceMultiplexedFrame.decode(frame.payload) else { return false }
         lock.lock()
-        multiplexedConfirmed = true
         let response: PendingResponse?
-        if currentState === state, let entry = pendingTagged[tag], entry.state === state {
-          response = pendingTagged.removeValue(forKey: tag)
+        if currentState === state {
+          multiplexedConfirmed = true
+          response =
+            pendingTagged[tag]?.state === state ? pendingTagged.removeValue(forKey: tag) : nil
         } else {
           response = nil
         }
@@ -290,9 +276,9 @@
         }
         handler?(frame.payload)
       default:
-        state.cancelAndClose(waitForReader: false)
-        retire(state, waitForReader: false)
+        return false
       }
+      return true
     }
 
     private func retire(_ state: NamedPipeConnectionState, waitForReader: Bool) {

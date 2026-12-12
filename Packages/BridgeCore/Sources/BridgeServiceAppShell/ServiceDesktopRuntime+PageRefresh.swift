@@ -80,6 +80,7 @@ extension BridgeServiceAppModel {
       await refreshWorkbenchCollections(client: client)
     case .projects:
       await refreshProjectList(using: client)
+      await refreshProjectProgress(using: client)
       if let projectID = selectedProjectID,
         let value = try? await client.projectCommands(projectID: projectID)
       {
@@ -146,28 +147,42 @@ extension BridgeServiceAppModel {
   }
 
   private func refreshConnectionCollections(client: any BridgeServiceClientProtocol) async {
-    if isLightweightMode != false {
-      if let value = try? await client.mcpClients(), mcpClients != value { mcpClients = value }
-      if let value = try? await client.geminiCloudStatus(), geminiCloudStatus != value {
-        geminiCloudStatus = value
-      }
-      return
+    let generation = codexModelCatalogRequests.connectionGeneration
+    let previousClients = mcpClients
+    let previousCloud = geminiCloudStatus
+    async let clients = try? await client.mcpClients()
+    async let cloud = try? await client.geminiCloudStatus()
+    async let agentSettings: Void = refreshConnectedAgentSettings(
+      client: client, generation: generation)
+    let (clientResult, cloudResult) = await (clients, cloud)
+    guard !stopped, generation == codexModelCatalogRequests.connectionGeneration else { return }
+    if let value = clientResult, mcpClients == previousClients, mcpClients != value {
+      mcpClients = value
     }
+    if let value = cloudResult, geminiCloudStatus == previousCloud, geminiCloudStatus != value {
+      geminiCloudStatus = value
+    }
+    await agentSettings
+  }
+
+  private func refreshConnectedAgentSettings(
+    client: any BridgeServiceClientProtocol, generation: UInt64
+  ) async {
     let scope = selectedAgentMCPScope
-    async let agentResult = try? await client.agentCatalog()
-    await refreshAgentSetups(client: client)
-    async let mcpResult = try? await client.mcpClients()
-    async let cloudResult = try? await client.geminiCloudStatus()
-    async let serverResult = try? await client.deepSeekHarnessMCPServers(scope: scope)
-    if let value = await agentResult { applyAgentCatalogSnapshot(value) }
-    if let value = await mcpResult, mcpClients != value { mcpClients = value }
-    if let value = await cloudResult, geminiCloudStatus != value { geminiCloudStatus = value }
-    if let value = await serverResult, selectedAgentMCPScope == scope,
-      deepSeekHarnessMCPServers != value.servers
-    {
-      deepSeekHarnessMCPServers = value.servers
+    if isLightweightMode == false {
+      async let servers = try? await client.deepSeekHarnessMCPServers(scope: scope)
+      await refreshAgentSetups(client: client)
+      guard !stopped, generation == codexModelCatalogRequests.connectionGeneration else { return }
+      // Read the catalog once, after setup transitions. The older pre-setup snapshot
+      // could otherwise replace newly activated installations.
+      async let models: Void = refreshConnectionModelSettings(client: client, forceRefresh: true)
+      if let value = await servers, generation == codexModelCatalogRequests.connectionGeneration,
+        selectedAgentMCPScope == scope, deepSeekHarnessMCPServers != value.servers
+      {
+        deepSeekHarnessMCPServers = value.servers
+      }
+      await models
     }
-    await refreshConnectionModelSettings(client: client, forceRefresh: true)
   }
 
   private func refreshSettingsCollections(client: any BridgeServiceClientProtocol) async {
@@ -235,7 +250,12 @@ extension BridgeServiceAppModel {
   private func refreshConnectionModelSettings(
     client: any BridgeServiceClientProtocol, forceRefresh: Bool
   ) async {
-    if let catalog = try? await client.agentCatalog() { applyAgentCatalogSnapshot(catalog) }
+    let generation = codexModelCatalogRequests.connectionGeneration
+    let catalog = try? await client.agentCatalog()
+    guard !stopped, isLightweightMode == false,
+      generation == codexModelCatalogRequests.connectionGeneration
+    else { return }
+    if let catalog { applyAgentCatalogSnapshot(catalog) }
     let refreshes: [Task<Void, Never>?] = agentProviders.map { provider in
       let candidates = agentInstallations.filter {
         $0.providerID == provider.providerID && $0.isEnabled && $0.availability == "available"

@@ -26,16 +26,16 @@
   },
   "chatgptSiwc": {
     "package": "dsh-plugin-chatgpt-siwc",
-    "version": "0.9.7",
+    "version": "0.9.11",
+    "commit": "595ea6cc8eb033048422e30f2e8b1aa4d9570387",
     "license": "licenses/SIWC-LICENSE",
-    "patch": "agent_name_hint is Codex Bridge; restore conversation after ChatGPT quota resets; distinguish browser launch and credential storage failures",
-    "backportCommit": "a7922c89e3672239da4304c0df31644fb92c114a"
+    "patch": "Use the Codex Bridge authorization identity, share the workbench session, distinguish sign-in failures, and report model context capacity"
   },
   "orchestrator": {
     "package": "dsh-plugin-orchestrator",
     "version": "0.2.3",
     "license": "licenses/ORCHESTRATOR-LICENSE"
   },
-  "node": "24.11.1",
-  "pnpm": "11.28.5"
+  "node": "24.24.0",
+  "pnpm": "11.29.1"
 }

@@ -1,8 +1,11 @@
 (function (global) {
   "use strict";
-  var S = global.CodexBridgeDesktopPageSupport, shell;
+  var S = global.CodexBridgeDesktopPageSupport, Progress = global.CodexBridgeDesktopProjectProgress, shell;
+  var ProgressDetail = global.CodexBridgeDesktopProjectProgressDetail;
   var details = new Map(), detailSequence = 0;
-  var context = { page: null, emit: null, filter: "" };
+  // `view` is local to this page: the 全部项目 board or one project's detail. The board is the default
+  // until the user opens a project; `awaiting` is a project opened here that the host has not selected yet.
+  var context = { page: null, emit: null, filter: "", view: "detail", touched: false, awaiting: null, feedbackID: null };
 
   function createShell() {
     var root = S.node("div", "project-library"), library = S.node("aside", "project-library-sidebar");
@@ -14,9 +17,15 @@
     var add = S.button("打开文件夹…", null, {}, null, "small");
     add.addEventListener("click", function () { context.emit("registerProject", {}); });
     toolbar.appendChild(search); toolbar.appendChild(add); library.appendChild(toolbar);
+    var all = S.node("div", "project-library-all"), allRow = S.node("button", "project-library-row"), allTitle = S.node("span", "row-main");
+    allRow.type = "button"; all.hidden = true;
+    allRow.appendChild(S.icon("square.grid.2x2", "project-library-icon")); allTitle.appendChild(S.node("span", "row-title", "全部项目"));
+    allRow.appendChild(allTitle); allRow.addEventListener("click", showOverview); all.appendChild(allRow); library.appendChild(all);
     var list = S.node("div", "project-library-list"), count = S.node("div", "project-library-count");
     library.appendChild(list); library.appendChild(count);
     var detailHost = S.node("div", "project-library-detail"), empty = S.node("div", "project-library-empty");
+    var overview = Progress.createOverview(function (projectID) { openProject(projectID, true); });
+    overview.root.hidden = true; detailHost.appendChild(overview.root);
     empty.appendChild(S.icon("folder.fill", "project-empty-icon"));
     empty.appendChild(S.node("h2", null, "打开工作文件夹"));
     empty.appendChild(S.node("p", null, "选择项目，查看会话、技能和验证命令。"));
@@ -25,23 +34,50 @@
     empty.appendChild(emptyAdd); detailHost.appendChild(empty);
     root.appendChild(library); root.appendChild(detailHost);
     document.getElementById("projects-content").appendChild(root);
-    return { add: add, emptyAdd: emptyAdd, list: list, count: count, detailHost: detailHost, empty: empty };
+    return { add: add, emptyAdd: emptyAdd, all: all, allRow: allRow, list: list, count: count, detailHost: detailHost,
+      empty: empty, overview: overview };
   }
 
-  function render(page, emit) {
-    context.page = page; context.emit = emit;
+  function render(page, emit, appUpdate, state) {
+    context.page = page; context.emit = emit; context.awaiting = null;
+    context.feedbackID = state && state.feedback && state.feedback.id || null;
+    draw();
+  }
+
+  function openProject(projectID, showProgress) {
+    var detail = details.get(projectID);
+    context.touched = true; context.view = "detail";
+    context.awaiting = context.page && context.page.selectedProjectID !== projectID ? projectID : null;
+    if (detail && showProgress) detail.showProgress();
+    context.emit("selectProject", { projectID: projectID });
+    draw();
+  }
+
+  function showOverview() {
+    context.touched = true; context.view = "overview"; context.awaiting = null;
+    draw();
+  }
+
+  function draw() {
+    var page = context.page;
     if (!shell) shell = createShell();
     shell.add.disabled = shell.emptyAdd.disabled = !page || !page.canRegister;
     if (!page) { details.forEach(function (detail) { detail.setAvailable(false); }); return; }
-    renderList();
     var rows = S.safeArray(page.rows), ids = new Set(rows.map(function (row) { return row.projectID; }));
     var selected = rows.find(function (row) { return row.projectID === page.selectedProjectID; });
-    shell.empty.hidden = !!selected;
+    var board = Progress.available(page) && rows.length > 0;
+    if (!board) context.view = "detail";
+    else if (!context.touched || (context.view === "detail" && !selected && !context.awaiting)) context.view = "overview";
+    var overview = context.view === "overview", waiting = !!context.awaiting;
+    shell.all.hidden = !board; renderList();
+    shell.overview.root.hidden = !overview;
+    if (overview) shell.overview.update(page);
+    shell.empty.hidden = !!selected || overview || waiting;
     details.forEach(function (detail, id) {
       if (!ids.has(id)) { detail.root.remove(); details.delete(id); }
-      else detail.root.hidden = !selected || id !== selected.projectID;
+      else detail.root.hidden = overview || waiting || !selected || id !== selected.projectID;
     });
-    if (!selected) return;
+    if (!selected || overview || waiting) return;
     var detail = details.get(selected.projectID);
     if (!detail) {
       detail = createDetail(selected.projectID); details.set(selected.projectID, detail);
@@ -55,24 +91,37 @@
     var filtered = rows.filter(function (project) {
       return !query || [project.name, project.path, project.projectID].join(" ").toLocaleLowerCase().includes(query);
     });
+    var summaries = Progress.summaryMap(page), board = !shell.all.hidden;
+    var current = context.view === "detail" ? context.awaiting || page.selectedProjectID : null;
     shell.count.textContent = rows.length + " 个项目";
+    shell.allRow.className = "project-library-row" + (board && context.view === "overview" ? " selected" : "");
+    shell.allRow.setAttribute("aria-current", String(board && context.view === "overview"));
     var update = function () {
+      var active = document.activeElement, focusID = active && active.dataset && shell.list.contains(active) ? active.dataset.projectId : null;
+      var buttons = new Map();
       S.clear(shell.list);
       filtered.forEach(function (project) {
-        var selected = project.projectID === page.selectedProjectID;
+        var selected = project.projectID === current, summary = summaries.get(project.projectID);
         var row = S.node("button", "project-library-row" + (selected ? " selected" : "")); row.type = "button";
+        row.dataset.projectId = project.projectID; buttons.set(project.projectID, row);
         row.setAttribute("aria-current", selected ? "true" : "false");
         row.appendChild(S.icon(selected ? "folder.fill" : "folder", "project-library-icon"));
         var copy = S.node("span", "row-main"); copy.appendChild(S.node("span", "row-title", project.name));
         var path = S.node("span", "row-detail", compactPath(project.path || project.detail || project.projectID));
-        path.title = project.path || ""; copy.appendChild(path); row.appendChild(copy);
-        row.addEventListener("click", function () { context.emit("selectProject", { projectID: project.projectID }); });
+        path.title = project.path || ""; copy.appendChild(path);
+        var bar = summary && Progress.planBar(summary), mark = summary && Progress.indicator(summary);
+        if (bar) copy.appendChild(bar);
+        row.appendChild(copy);
+        if (mark) row.appendChild(mark);
+        row.addEventListener("click", function () { openProject(project.projectID, false); });
         shell.list.appendChild(row);
       });
       if (!filtered.length) shell.list.appendChild(S.node("p", "list-empty", query ? "没有匹配的项目" : "还没有项目"));
+      if (focusID && buttons.has(focusID)) buttons.get(focusID).focus();
     };
     var stable = global.CodexBridgeDesktopStableRender;
-    if (stable) stable(shell.list, JSON.stringify([filtered, page && page.selectedProjectID]), update); else update();
+    var signature = JSON.stringify([filtered, current, filtered.map(function (project) { return summaries.get(project.projectID); })]);
+    if (stable) stable(shell.list, signature, update, true); else update();
   }
 
   function compactPath(value) {
@@ -81,7 +130,7 @@
   }
 
   function createDetail(projectID) {
-    var current = { project: null }, signatures = {}, activeTab = "overview";
+    var current = { project: null }, signatures = {}, activeTab = "progress", chosen = false;
     var root = S.node("section", "project-workspace"), header = S.node("header", "project-workspace-heading");
     var copy = S.node("div", "project-workspace-title"), name = S.node("h2"), path = S.node("p", "project-path");
     copy.appendChild(name); copy.appendChild(path); header.appendChild(copy);
@@ -104,20 +153,21 @@
     var tabBar = S.node("div", "project-tabs"), paneHost = S.node("div", "project-tab-content");
     tabBar.setAttribute("role", "tablist"); tabBar.setAttribute("aria-label", "项目内容");
     var tabs = {}, panes = {}, baseID = "project-view-" + (++detailSequence);
-    [ ["overview", "工作区"], ["sessions", "会话"], ["skills", "技能"] ].forEach(function (entry, index, entries) {
+    [ ["progress", "进度"], ["overview", "工作区"], ["sessions", "会话"], ["skills", "技能"] ].forEach(function (entry, index, entries) {
       var key = entry[0], tab = S.node("button", "project-tab", entry[1]); tab.type = "button";
       tab.id = baseID + "-tab-" + key; tab.setAttribute("role", "tab"); tab.setAttribute("aria-controls", baseID + "-" + key);
       var pane = S.node("section", "project-tab-pane"); pane.id = baseID + "-" + key;
       pane.setAttribute("role", "tabpanel"); pane.setAttribute("aria-labelledby", tab.id); pane.tabIndex = 0;
-      tab.addEventListener("click", function () { selectTab(key); });
+      tab.addEventListener("click", function () { choose(key); });
       tab.addEventListener("keydown", function (event) {
-        var next = -1;
-        if (event.key === "ArrowRight") next = (index + 1) % entries.length;
-        if (event.key === "ArrowLeft") next = (index + entries.length - 1) % entries.length;
+        var order = entries.map(function (item) { return item[0]; }).filter(function (id) { return !tabs[id].hidden; });
+        var position = order.indexOf(key), next = -1;
+        if (event.key === "ArrowRight") next = (position + 1) % order.length;
+        if (event.key === "ArrowLeft") next = (position + order.length - 1) % order.length;
         if (event.key === "Home") next = 0;
-        if (event.key === "End") next = entries.length - 1;
+        if (event.key === "End") next = order.length - 1;
         if (next < 0) return;
-        event.preventDefault(); selectTab(entries[next][0]); tabs[entries[next][0]].focus();
+        event.preventDefault(); choose(order[next]); tabs[order[next]].focus();
       });
       tabs[key] = tab; panes[key] = pane; tabBar.appendChild(tab); paneHost.appendChild(pane);
     });
@@ -149,6 +199,10 @@
     });
     var commands = S.node("div", "project-verification"); panes.overview.appendChild(commands);
 
+    var progress = ProgressDetail.create({ projectID: projectID, pane: panes.progress,
+      emit: function (command, payload) { context.emit(command, payload); }, showSessions: function () { choose("sessions"); } });
+
+    function choose(key) { chosen = true; selectTab(key); }
     function selectTab(key) {
       activeTab = key;
       Object.keys(tabs).forEach(function (id) {
@@ -167,7 +221,11 @@
     }
     return {
       root: root,
-      setAvailable: function (available) { remove.disabled = start.disabled = rebind.disabled = !available; },
+      showProgress: function () { if (!tabs.progress.hidden) choose("progress"); },
+      setAvailable: function (available) {
+        remove.disabled = start.disabled = rebind.disabled = !available;
+        if (!available) progress.setAvailable(false);
+      },
       update: function (page, project) {
         current.project = project; name.textContent = project.name;
         path.textContent = project.path || ""; path.title = project.path || ""; path.hidden = !project.path;
@@ -195,6 +253,11 @@
         updateCollection("verification", commands, page, page.verificationCommands);
         updateCollection("sessions", panes.sessions, page, page.sessions);
         updateCollection("skills", panes.skills, page, page.skills);
+        var hasProgress = Progress.available(page);
+        tabs.progress.hidden = !hasProgress;
+        if (!hasProgress && activeTab === "progress") selectTab("overview");
+        else if (hasProgress && !chosen && activeTab !== "progress") selectTab("progress");
+        if (hasProgress) progress.update(page, context.feedbackID);
       }
     };
   }

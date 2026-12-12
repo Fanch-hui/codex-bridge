@@ -85,6 +85,9 @@ export async function createPolicy(config, requestPermission, requestUserInput, 
     const checked = await check(tool, input);
     if (tool === userInput) return userAnswer(input, options, requestUserInput);
     if (!checked.needsApproval || config.permissionMode === 'bypass_permissions') return { behavior: 'allow', updatedInput: input };
+    if (config.permissionMode === 'dont_ask') {
+      return { behavior: 'deny', message: 'The operation requires approval, which is disabled in dont_ask mode.' };
+    }
     const id = identifier(options.toolUseID, 200);
     const key = id + ':' + checked.digest;
     requireValue(decisions.size < 256 || decisions.has(key), 'too_many_pending_tools');
@@ -134,7 +137,12 @@ export async function createPolicy(config, requestPermission, requestUserInput, 
       requireValue(input.hook_event_name === 'PreToolUse' && samePath(root, absolute(input.cwd)), 'tool_workspace_mismatch');
       if (input.tool_name === userInput) return {};
       const checked = await check(input.tool_name, object(input.tool_input));
-      if ((config.permissionMode ?? 'default') === 'default' && checked.needsApproval) {
+      const mode = config.permissionMode ?? 'default';
+      if (mode === 'dont_ask' && checked.needsApproval) {
+        return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+          permissionDecisionReason: 'The operation requires approval, which is disabled in dont_ask mode.' } };
+      }
+      if (mode === 'default' && checked.needsApproval) {
         return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' } };
       }
       return {};

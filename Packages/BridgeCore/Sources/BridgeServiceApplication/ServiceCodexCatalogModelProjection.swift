@@ -14,7 +14,9 @@ enum ServiceCodexCatalogModelProjection {
     guard !displayName.isEmpty else {
       throw invalid("\(path).displayName", reason: "empty_display_name")
     }
-    guard !source.supportedReasoningEfforts.isEmpty else {
+    let nonReasoningDefault =
+      source.defaultReasoningEffort.isEmpty || source.defaultReasoningEffort == "none"
+    if source.supportedReasoningEfforts.isEmpty && !nonReasoningDefault {
       throw invalid("\(path).supportedReasoningEfforts", reason: "empty_efforts")
     }
     var efforts: [String] = []
@@ -40,7 +42,9 @@ enum ServiceCodexCatalogModelProjection {
       speedTiers.append(tier)
     }
     let defaultEffort: String?
-    if source.defaultReasoningEffort.isEmpty {
+    if efforts.isEmpty && nonReasoningDefault {
+      defaultEffort = nil
+    } else if source.defaultReasoningEffort.isEmpty {
       defaultEffort = nil
     } else {
       try validateIdentifier(

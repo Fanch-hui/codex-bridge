@@ -38,7 +38,7 @@
         requiresExecutable: requiresExecutable,
         maximumBytes: maximumBytes
       )
-      let digest = try digest(handle, maximumBytes: maximumBytes)
+      let digest = try digest(handle, fileSize: before.size)
       guard let after = windowsMetadata(of: handle) else {
         throw SecureFileArtifactError.metadataUnavailable
       }
@@ -224,20 +224,20 @@
       SetFilePointer(handle, Int32(offset), nil, DWORD(FILE_BEGIN)) != DWORD.max
     }
 
-    private static func digest(_ handle: HANDLE, maximumBytes: UInt64) throws -> String {
+    private static func digest(_ handle: HANDLE, fileSize: UInt64) throws -> String {
       var hasher = SHA256()
-      var buffer = [UInt8](repeating: 0, count: 64 * 1_024)
+      var buffer = [UInt8](repeating: 0, count: Int(min(fileSize, 64 * 1_024)))
       var bytesRead: UInt64 = 0
-      while bytesRead < maximumBytes {
-        let requested = Int(min(UInt64(buffer.count), maximumBytes - bytesRead))
+      while bytesRead < fileSize {
+        let requested = Int(min(UInt64(buffer.count), fileSize - bytesRead))
         var readBytes: DWORD = 0
         let succeeded = buffer.withUnsafeMutableBytes { bytes in
           ReadFile(handle, bytes.baseAddress, DWORD(requested), &readBytes, nil)
         }
         guard succeeded else { throw SecureFileArtifactError.readFailed }
-        if readBytes == 0 { break }
+        if readBytes == 0 { throw SecureFileArtifactError.changed }
         bytesRead += UInt64(readBytes)
-        guard bytesRead <= maximumBytes else { throw SecureFileArtifactError.fileTooLarge }
+        guard bytesRead <= fileSize else { throw SecureFileArtifactError.fileTooLarge }
         let count = Int(readBytes)
         buffer.withUnsafeBytes {
           hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0[..<count]))

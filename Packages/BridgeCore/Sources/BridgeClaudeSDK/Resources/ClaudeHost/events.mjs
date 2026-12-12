@@ -43,6 +43,7 @@ export class MessageProjection {
     if (value.type === 'stream_event') return this.partial(value);
     if (value.type === 'assistant') return this.assistant(value);
     if (value.type === 'user') return this.toolResults(value);
+    if (value.type === 'active_goal') return this.activeGoal(value);
     if (value.type === 'system') return this.background(value);
   }
   partial(value) {
@@ -194,6 +195,18 @@ export class MessageProjection {
     });
     this.publishPlan();
   }
+  activeGoal(value) {
+    if (value.value === null) {
+      if (this.plan.delete('goal-active')) this.publishPlan();
+      return;
+    }
+    const goal = asObject(value.value);
+    if (!goal || typeof goal.condition !== 'string' || !goal.condition.trim()) return;
+    this.plan.set('goal-active', {
+      content: bounded(goal.condition, 4096), status: 'in_progress',
+    });
+    this.publishPlan();
+  }
   background(value) {
     if (value.subtype === 'background_tasks_changed') {
       requireValue(Array.isArray(value.tasks), 'invalid_background_tasks');
@@ -214,6 +227,7 @@ export class MessageProjection {
     const previous = this.children.get(value.task_id) ?? {};
     const status = childStatus(value, previous.status);
     const child = { ...previous, id: value.task_id, status,
+      ambient: value.ambient === undefined ? previous.ambient === true : value.ambient === true,
       name: bounded(value.description ?? previous.name ?? value.task_type ?? 'Claude task', 512),
       toolID: value.tool_use_id ?? previous.toolID,
       summary: value.summary === undefined ? previous.summary : bounded(value.summary, 4096),
@@ -226,7 +240,7 @@ export class MessageProjection {
     return [...this.tools.values()].filter(tool => tool.parent === 'main');
   }
   get unsettledChildren() {
-    return [...this.children.values()].filter(item => !['completed', 'failed', 'stopped'].includes(item.status));
+    return [...this.children.values()].filter(item => !item.ambient && !['completed', 'failed', 'stopped'].includes(item.status));
   }
   cancelTools() {
     for (const [key, tool] of this.tools) this.emit({ kind: 'tool', key, name: tool.name, status: 'cancelled' });
@@ -273,7 +287,7 @@ function childStatus(value, previous) {
     if (status === 'completed') return 'completed';
     if (status === 'failed') return 'failed';
     if (status === 'killed') return 'stopped';
-    return status === 'running' || status === 'pending' ? status : previous ?? 'unknown';
+    return ['running', 'pending', 'paused'].includes(status) ? status : previous ?? 'unknown';
   }
   if (value.subtype === 'task_started') return 'running';
   return value.status ?? (value.subtype === 'task_progress' ? previous ?? 'running' : previous ?? 'unknown');

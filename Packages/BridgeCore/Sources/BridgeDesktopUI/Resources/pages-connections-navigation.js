@@ -12,20 +12,41 @@
     workspace.appendChild(overview); workspace.appendChild(inspector);
     container.appendChild(workspace);
 
+    overview.addEventListener("keydown", function (event) {
+      if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.isComposing) return;
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      var from = event.target;
+      if (!from || !from.dataset.detailID || from.closest("details")) return;
+      var rows = Array.from(overview.querySelectorAll(".connection-list-item")).filter(function (row) {
+        return row.dataset.detailID && !row.disabled && !row.closest("details, [hidden]");
+      });
+      var index = rows.indexOf(from);
+      if (index < 0) return;
+      event.preventDefault();
+      if (event.key === "Home") index = 0;
+      else if (event.key === "End") index = rows.length - 1;
+      else index = Math.max(0, Math.min(rows.length - 1, index + (event.key === "ArrowDown" ? 1 : -1)));
+      rows[index].focus();
+      open(rows[index].dataset.detailID);
+    });
+
     function open(id, options) {
       var entry = entries.get(id);
       if (!entry || entry.root.hidden) return;
-      if (selected && entries.has(selected)) {
+      if (selected && entries.has(selected) && selected !== id) {
         var previous = entries.get(selected);
+        previous.scrollTop = inspector.scrollTop;
         previous.panel.hidden = true;
         previous.root.removeAttribute("aria-current");
       }
+      var changed = selected !== id;
       selected = id;
       entry.panel.hidden = false;
       entry.root.setAttribute("aria-current", "page");
       entry.returnTarget = options && options.returnTo ? options : null;
       entry.returnButton.hidden = !entry.returnTarget;
-      inspector.scrollTop = 0;
+      if (options && options.focus) inspector.scrollTop = 0;
+      else if (changed) inspector.scrollTop = entry.scrollTop || 0;
       if (options && options.focus) entry.heading.focus({ preventScroll: true });
     }
 
@@ -47,6 +68,8 @@
       value.hidden = true;
 
       var panel = S.node("section", "connection-inspector-panel"); panel.hidden = true;
+      panel.id = "connection-panel-" + suffix;
+      root.setAttribute("aria-controls", panel.id);
       var header = S.node("header", "connection-inspector-header");
       var identity = S.node("div", "connection-inspector-identity");
       var title = S.node("h2", null, label);
@@ -86,8 +109,12 @@
           entry.customStatus = true;
         },
         update: function (next) {
-          if (next.title !== undefined) { entry.title = next.title; name.textContent = next.title; title.textContent = next.title; }
-          if (next.value !== undefined) { value.textContent = next.value || ""; value.hidden = !next.value; }
+          if (next.title !== undefined && entry.title !== next.title) {
+            entry.title = next.title; name.textContent = next.title; title.textContent = next.title;
+          }
+          if (next.value !== undefined && value.textContent !== (next.value || "")) {
+            value.textContent = next.value || ""; value.hidden = !next.value;
+          }
           if (next.available !== undefined) {
             root.hidden = !next.available;
             if (!next.available && selected === id) open("chatgpt");

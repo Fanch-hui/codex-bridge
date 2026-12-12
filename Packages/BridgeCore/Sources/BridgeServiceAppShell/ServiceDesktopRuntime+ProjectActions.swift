@@ -113,6 +113,7 @@ extension BridgeServiceAppModel {
     guard let projectID else { return }
     loadProjectDetail(projectID: projectID)
     loadSkills(projectID: projectID)
+    loadProjectProgress()
   }
 
   /// Moves the project context to the project of an opened session while keeping that session selected.

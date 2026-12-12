@@ -9,7 +9,7 @@ The package manifests and `Package.resolved` define the Swift dependencies used 
 | swift-log | 1.15.0 | Structured logging |
 | swift-nio | `1a69138cb7f2e63de709c9716e0348ffd6522ac7` | Local HTTP transport; Windows loopback wakeup support |
 | swift-crypto | 3.12.0 | Cryptographic hashes and primitives |
-| OpenAI tunnel-client | 0.0.19, commit `01d67bb4da0d8359b808b4761f8db171ab682cd7` | Secure MCP Tunnel |
+| OpenAI tunnel-client | 0.0.23, commit `72a71696e39463b60e1b9a9eb87fe98d75c3aec1` | Secure MCP Tunnel |
 | WebView2 SDK | 1.0.4191.47 | Windows embedded browser loader |
 | zcode-api and proxy adaptations | `158e7653b738cbed0996243eeabd26f816638e81`, included in dsh-zcode 0.2.1 | ZCode model connection; CC BY-NC-SA 4.0 |
 
@@ -35,15 +35,15 @@ Release packages include the license and notices in `EmbeddedDSH/licenses/`, and
 
 ## Tunnel helper supply pin
 
-The official v0.0.19 full-client ZIP files were checked against GitHub Release asset digests on 2026-11-06. Build and staging scripts pin these SHA-256 values and preserve upstream LICENSE, NOTICE, third-party licenses and SPDX metadata. The macOS Universal 2 helper is derived from the two verified thin executables.
+The official v0.0.23 full-client ZIP files were checked against GitHub Release asset digests on 2026-12-11. Build and staging scripts pin these SHA-256 values and preserve upstream LICENSE, NOTICE, third-party licenses and SPDX metadata. The macOS Universal 2 helper is derived from the two verified thin executables.
 
 | Platform | ZIP SHA-256 | Client SHA-256 |
 | --- | --- | --- |
-| darwin-amd64 | `dff97674c77cac59e6ab3d901e6cff50fb17a5784c01d8959d1f4adb3afdf4bf` | `dfd9f50aa6846ba76223d4ceb86ab9408b794881b650b000ec0ef6fd2a8b775b` |
-| darwin-arm64 | `2243d024b77af8ee4b4ab7a1447949e5fc8d82bcd2d51b178927f2da9e47ecfd` | `4a82a4591933241850966ab3484cb39e65fad11b7e83b43891f6599f9638bd7f` |
-| windows-amd64 | `1d0ecc3a54f2a51e27a635ac155f40fbb95df58c52cdeddf6c75532cc0bbeb25` | `7e93a39a567c87154a0aef2091b81100d78f9093c4603412cc2b55bed3dfe5ea` |
-| windows-arm64 | `a054bfb19d72b446cc9802a7987a17eab517502355d27b18e51814bbb0b32731` | `501ae14cfcc67915f29233988599eac1903946c4bf024f3e24d6669d01ecf6d0` |
-| linux-amd64 | `9ee9448592345a9dd1517fb79791ab54d24f051142eb92bcbe8cd355effc9142` | `56d0120886ce91bfe31e7a5600f6a6594199a02e9b3eac671d5da0d7480c97a3` |
-| linux-arm64 | `5a19e556c4a8736ab7a6fde6f0568f6e7411fa2dff21186fc15bc30e9b98a603` | `8a50b25d6055bc6e3e3a5c18c098637ab2be63f6e453b8ebebd02433deadba04` |
+| darwin-amd64 | `26de56db159b428c583e29ddeaf5fdce29847c42bf9cd3b2e05c33ff9fdf11ee` | `370460371b4b6cc9581dce4a6e077741762f63ea3d9bfbb5c256fb48204d9876` |
+| darwin-arm64 | `945de1baef2786169f61ea487e6ba5d97ceaa675fa4d4be6f96908eba70232e7` | `3f155c955bc34a52bcb4bca567396d82838c69b68ecf6e89c4657008b6900eb7` |
+| windows-amd64 | `9a6916c05318ec1eca4caeb2b1706e6f888560476633784aa93b887519bc5e36` | `c1a06b0ee0f6f5c50eef66069d97a1936188420717f20f9461e39d5f127932a4` |
+| windows-arm64 | `29e8c117560d0ec4b81c0ae4ce99d9469a4070a6c842ce18af8f46a0c7270ba1` | `4c1b3091805271d84db474a2558a67bb9ea31f4eb5be5dd19b28bae02afa3eb6` |
+| linux-amd64 | `efec9415c4a565f569d93cb535782428bf53d0ec9566afbb80a352e8525c192f` | `6e70d8b256390aa4b7382a5a621eb48450e96606700c43e1afa438539c8dd906` |
+| linux-arm64 | `eb2613d8d6dbcfdb6ed1babf9e7cedb031a4294e9ebddeead74b59621a06787a` | `e1377314e2488f8a51a5a27243f380164c2b92a40e1ae34e1f1a9b4908c4ff49` |
 
-Official source and artifacts: [OpenAI tunnel-client v0.0.19](https://github.com/openai/tunnel-client/releases/tag/v0.0.19).
+Official source and artifacts: [OpenAI tunnel-client v0.0.23](https://github.com/openai/tunnel-client/releases/tag/v0.0.23).

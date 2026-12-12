@@ -23,4 +23,23 @@ struct PiVersionProbe {
     else { throw PiRPCError.incompatibleRuntime }
     return String(text[range])
   }
+
+  static func isAtLeast(_ version: String?, major: Int, minor: Int, patch: Int) -> Bool {
+    guard let version else { return false }
+    let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+    let stripped = trimmed.hasPrefix("v") ? String(trimmed.dropFirst()) : trimmed
+    let core = stripped.split(separator: "+", maxSplits: 1).first?
+      .split(separator: "-", maxSplits: 1).first
+    guard let core else { return false }
+    let parts = core.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 3,
+      let lhsMajor = Int(parts[0]),
+      let lhsMinor = Int(parts[1]),
+      let lhsPatch = Int(parts[2]),
+      lhsMajor >= 0, lhsMinor >= 0, lhsPatch >= 0
+    else { return false }
+    if lhsMajor != major { return lhsMajor > major }
+    if lhsMinor != minor { return lhsMinor > minor }
+    return lhsPatch >= patch
+  }
 }

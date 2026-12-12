@@ -7,7 +7,7 @@
     var owner = options && options.owner ? options.owner : container;
     var context = C.contextKey(page), block = owner.__windowsConversationBlock;
     if (!block || block.context !== context) {
-      if (block) detachBlock(block);
+      dispose(owner);
       block = owner.__windowsConversationBlock = {
         context: context,
         heading: S.node("h4", "subsection-title", "对话"),
@@ -35,7 +35,10 @@
     nodes.forEach(function (node, index) { placeAt(container, node, index); });
   }
 
-  function detachBlock(block) {
+  function dispose(owner) {
+    var block = owner.__windowsConversationBlock;
+    owner.__windowsConversationBlock = null;
+    if (!block) return;
     if (block.list.__entryNodes) block.list.__entryNodes.forEach(function (item) {
       if (item.__dshHost) global.CodexBridgeDesktopDSHConversationView.dispose(item);
     });
@@ -187,6 +190,6 @@
   }
 
   global.CodexBridgeDesktopWorkbenchConversationIncremental = {
-    render: render
+    render: render, dispose: dispose
   };
 }(window));

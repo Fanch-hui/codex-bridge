@@ -122,6 +122,8 @@
 
   function updateStatus(element, value, tone) {
     var label = value || "未知", kind = tone || "neutral";
+    if (element.__statusLabel === label && element.__statusTone === kind && element.firstChild) return;
+    element.__statusLabel = label; element.__statusTone = kind;
     var actionable = /排队|等待|审批|暂停|取消|失败|不可|异常|未知|未连接/.test(label)
       || /queued|pending|approval|failed|unavailable|unknown/.test(label);
     var quiet = !actionable && (kind === "success" || kind === "running");

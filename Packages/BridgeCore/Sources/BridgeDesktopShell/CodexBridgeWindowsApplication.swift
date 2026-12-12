@@ -84,6 +84,10 @@
         auxiliary?.settings.workbenchSettingsController.invalidate()
       }
       model.onProjectList = { [weak management] result in management?.applyProjectList(result) }
+      model.onServiceChanged = { [weak management] in
+        management?.progress.scheduleRefreshForServiceChange()
+      }
+      management.isProjectsPageActive = { selectedPage == .projects }
       model.onConnected = { [weak model, weak management, weak auxiliary] in
         guard let model, !model.isShuttingDown, let management, let auxiliary else { return }
         Task(priority: .utility) {
@@ -193,6 +197,7 @@
         }
       case .projects:
         Task { await management.refreshProjects() }
+        Task { await management.progress.refresh() }
         Task { await auxiliary.workspace.refresh() }
       case .logs:
         Task { await auxiliary.logs.refresh() }
@@ -200,15 +205,19 @@
         let includeModels = fullMode && (forceModelRefresh || !connectionModelsLoaded)
         if fullMode { connectionModelsLoaded = true }
         Task {
-          await auxiliary.connections.refresh()
-          guard fullMode else { return }
-          await management.refreshAgents()
-          if includeModels {
-            await auxiliary.settings.refreshConnectionPreferences(
-              forceModelRefresh: forceModelRefresh)
+          async let clients: Void = auxiliary.connections.refresh()
+          if fullMode {
+            await management.refreshAgents()
+            guard model.isLightweightMode == false, !model.isShuttingDown else { return }
+            async let agents: Void = auxiliary.agentDefaults.refresh(
+              forceModelRefresh: forceModelRefresh, includeModels: includeModels)
+            if includeModels {
+              await auxiliary.settings.refreshConnectionPreferences(
+                forceModelRefresh: forceModelRefresh)
+            }
+            await agents
           }
-          await auxiliary.agentDefaults.refresh(
-            forceModelRefresh: forceModelRefresh, includeModels: includeModels)
+          await clients
         }
       case .settings:
         Task {

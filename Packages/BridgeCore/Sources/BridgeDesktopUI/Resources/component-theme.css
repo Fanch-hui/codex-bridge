@@ -1,7 +1,7 @@
 :root {
   color-scheme: light dark;
-  --canvas: #f6f7f9;
-  --sidebar: #ecedf0;
+  --canvas: #f8f9fb;
+  --sidebar: #edf0f4;
   --sidebar-selection: rgba(15, 23, 42, .075);
   --surface: #ffffff;
   --surface-subtle: #fafbfc;
@@ -69,6 +69,9 @@
   --scrollbar-thumb-hover: rgba(97, 102, 110, .46);
   --ease-out: cubic-bezier(.22, 1, .36, 1);
   --ease-spring: cubic-bezier(.32, .72, 0, 1);
+  --composer-shadow: 0 5px 18px rgba(16, 35, 64, .055), 0 1px 3px rgba(16, 35, 64, .055);
+  --selection-edge: color-mix(in srgb, var(--accent) 13%, transparent);
+  --selection-surface: color-mix(in srgb, var(--accent) 10%, var(--surface));
   --duration-fast: 120ms;
   --duration-normal: 180ms;
   --z-detail-header: 3;
@@ -131,6 +134,7 @@
     --separator: rgba(255, 255, 255, .09);
     --separator-strong: rgba(255, 255, 255, .15);
     --control-border: rgba(255, 255, 255, .12);
+    --composer-shadow: 0 6px 20px rgba(0, 0, 0, .16), 0 1px 3px rgba(0, 0, 0, .17);
     --accent: #4da3ff;
     --accent-hover: #70b6ff;
     --accent-soft: rgba(77, 163, 255, .14);

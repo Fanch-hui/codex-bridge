@@ -23,14 +23,24 @@
     "@deepseek-ai/dsh-tool-executor-native": "0.2.2-rc.5",
     "@deepseek-ai/dsh-web": "0.2.2-rc.5",
     "@deepseek-ai/dsh-web-app": "0.2.2-rc.5",
-    "dsh-plugin-chatgpt-siwc": "0.9.7",
+    "dsh-plugin-chatgpt-siwc": "0.9.11",
     "dsh-plugin-orchestrator": "0.2.3",
-    "pnpm": "11.28.5",
+    "pnpm": "11.29.1",
     "yaml": "2.9.1",
     "dsh-zcode": "file:vendor/dsh-zcode-0.2.1.tgz",
     "dsh-workbuddy-manager": "file:vendor/dsh-workbuddy-manager-0.4.3.tgz"
   },
   "overrides": {
+    "@modelcontextprotocol/client@2.2.0": "2.3.0",
+    "cross-spawn@7": "7.1.1",
+    "undici@8": "8.12.2",
+    "zod@4.6.6": "4.6.7",
+    "@deepseek-ai/libreoffice-kit": {
+      "fflate": "0.8.3"
+    },
+    "dsh-zcode": {
+      "zod": "4.6.7"
+    },
     "dsh-plugin-chatgpt-siwc": {
       "@deepseek-ai/cordis": "4.1.0",
       "@deepseek-ai/schemastery": "3.19.0",

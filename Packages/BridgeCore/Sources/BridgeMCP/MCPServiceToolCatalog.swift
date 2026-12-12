@@ -36,6 +36,8 @@ public enum MCPServiceToolName: String, CaseIterable, Sendable {
   case steerTask = "steer_task"
   case interruptTask = "interrupt_task"
   case getProjectChanges = "get_project_changes"
+  case getProjectPlan = "get_project_plan"
+  case updateProjectPlan = "update_project_plan"
   case directWriteProjectFile = "direct_write_project_file"
   case directEditProjectFile = "direct_edit_project_file"
   case directApplyProjectPatch = "direct_apply_project_patch"
@@ -57,6 +59,7 @@ enum MCPServiceToolRoute: Equatable, Sendable {
   case direct
   case nativeSessionDirectory
   case fileTransfer
+  case projectPlan
 }
 
 struct MCPServiceToolContract: Sendable {
@@ -71,7 +74,7 @@ struct MCPServiceToolContract: Sendable {
 }
 
 public struct MCPServiceToolCatalog: Sendable {
-  public static let contractVersion = "1.6.0"
+  public static let contractVersion = "1.7.0"
 
   public let definitions: [Tool]
 
@@ -133,6 +136,7 @@ public struct MCPServiceToolCatalog: Sendable {
     contract(.getTask, getTask, exposure: .readOnly, route: .task),
     contract(.waitTask, waitTask, exposure: .readOnly, route: .task),
     contract(.getProjectChanges, getProjectChanges, exposure: .readOnly, route: .readOnly),
+    contract(.getProjectPlan, getProjectPlan, exposure: .readOnly, route: .projectPlan),
     contract(
       .indexAgentNativeSession, indexAgentNativeSession, exposure: .full,
       route: .nativeSessionDirectory),
@@ -147,6 +151,7 @@ public struct MCPServiceToolCatalog: Sendable {
     contract(.runSkillAction, runSkillAction, exposure: .full, route: .task),
     contract(.steerTask, steerTask, exposure: .full, route: .task),
     contract(.interruptTask, interruptTask, exposure: .full, route: .task),
+    contract(.updateProjectPlan, updateProjectPlan, exposure: .full, route: .projectPlan),
     contract(.directWriteProjectFile, directWriteProjectFile, exposure: .full, route: .direct),
     contract(.directEditProjectFile, directEditProjectFile, exposure: .full, route: .direct),
     contract(.directApplyProjectPatch, directApplyProjectPatch, exposure: .full, route: .direct),

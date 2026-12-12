@@ -3,9 +3,9 @@ import BridgeProjects
 import Foundation
 
 public actor ServiceProjectService {
-  private let store: SimpleServiceStore
+  let store: SimpleServiceStore
   private let makeProjectID: @Sendable () -> ProjectID
-  private let now: @Sendable () -> Date
+  let now: @Sendable () -> Date
 
   public init(
     store: SimpleServiceStore,

@@ -4,9 +4,12 @@ export { validateConfiguration } from './configuration.mjs';
 import { createPolicy } from './policy.mjs';
 import { MessageProjection, stopChildren } from './events.mjs';
 import { catalog, modelPolicy, validateSelection } from './models.mjs';
-import { loadSDK, authentication, isSDKAuthenticationError, validateSDKQuery, sdkPermissionMode, sdkLifecycle } from './sdk.mjs';
+import {
+  loadSDK, authentication, isDaemonBackedProcessTransport, isSDKAuthenticationError,
+  startManagedDaemon, validateSDKQuery, sdkPermissionOptions, sdkLifecycle,
+} from './sdk.mjs';
 import { SDKProcessOwner } from './process.mjs';
-import { queryAccountScope, accountScopeFromQuery } from './account-scope.mjs';
+import { queryAccountScope, accountScopeFromQuery, accountScopeFromDaemon } from './account-scope.mjs';
 import { stageSelectedSkills } from './skill-resources.mjs';
 import { usageStatistics, contextView, usageInfoView } from './usage.mjs';
 import { requireValue, absolute, identifier, deadline, HostError, samePath } from './validation.mjs';
@@ -18,7 +21,8 @@ export class QoderSession {
     this.input = new MessageInput(); this.queue = new TurnQueue();
     this.projection = new MessageProjection(value => this.publish(value));
     this.interactions = new AbortController(); this.closing = null; this.resultWaiter = null;
-    this.sequence = 0; this.query = null; this.warm = null; this.nativeCapabilities = new Set();
+    this.sequence = 0; this.query = null; this.warm = null; this.daemon = null; this.daemonStart = null;
+    this.nativeCapabilities = new Set();
     this.nativeTools = new Set(); this.nativeSkills = []; this.mcpServers = [];
     this.nativeInitialization = new Promise(resolve => { this.resolveNativeInitialization = resolve; });
     this.processes = new SDKProcessOwner(); this.admission = null;
@@ -39,18 +43,9 @@ export class QoderSession {
       const lease = await this.lifecycle.acquire(loaded.sdk);
       if (this.phase !== 'opening') { await lease.release(); throw new HostError('session_closed'); }
       this.sdkLease = lease; this.sdk = loaded.sdk;
+      await this.prepareNativeSession();
       this.skillStage = await stageSelectedSkills(this.config.selectedSkills);
       requireValue(this.phase === 'opening', 'session_closed');
-      if (this.config.resume) {
-        this.accountScopeDigest = await queryAccountScope(this.sdk, this.config);
-        requireValue(this.phase === 'opening', 'session_closed');
-        requireValue(!this.config.expectedAccountScope || this.config.expectedAccountScope === this.accountScopeDigest,
-          'session_account_mismatch');
-        const previous = await deadline(this.sdk.getSessionInfo(this.config.sessionID, { dir: this.config.cwd }));
-        requireValue(this.phase === 'opening', 'session_closed');
-        requireValue(previous?.sessionId === this.config.sessionID && previous.cwd
-          && samePath(absolute(previous.cwd), this.config.cwd), 'session_binding_mismatch');
-      }
       this.policy = await createPolicy(this.config, (value, signal) => this.ask('qoder/permission', value,
         AbortSignal.any([signal ?? new AbortController().signal, this.interactions.signal])),
       (value, signal) => this.ask('qoder/question', value,
@@ -73,10 +68,11 @@ export class QoderSession {
       requireValue(this.config.selectedSkills.length === 0 || this.nativeCapabilities.has('selected_skills_v1'),
         'selected_skills_unavailable');
       const [accountScope, nativeModels] = await Promise.all([
-        accountScopeFromQuery(this.query, this.config), deadline(this.query.getAvailableModels()),
+        this.daemon ? accountScopeFromDaemon(this.daemon, this.config) : accountScopeFromQuery(this.query, this.config),
+        deadline(this.query.getAvailableModels()),
       ]);
-      requireValue(!this.config.expectedAccountScope || this.config.expectedAccountScope === accountScope,
-        'session_account_mismatch');
+      const boundScope = this.config.expectedAccountScope ?? this.accountScopeDigest;
+      requireValue(!boundScope || boundScope === accountScope, 'session_account_mismatch');
       this.accountScopeDigest = accountScope;
       const models = catalog(nativeModels);
       validateSelection(models, this.config.model, this.config.effort);
@@ -102,6 +98,31 @@ export class QoderSession {
       this.finishOpeningWork?.(); this.finishOpeningWork = null;
     }
   }
+
+  async prepareNativeSession() {
+    const config = this.config;
+    if (isDaemonBackedProcessTransport(this.sdk)) {
+      this.daemonStart = Promise.resolve().then(() => startManagedDaemon(this.sdk, config))
+        .then(daemon => { this.daemon = daemon; return daemon; });
+      await deadline(this.daemonStart, 35000);
+      requireValue(this.phase === 'opening', 'session_closed');
+      this.accountScopeDigest = await accountScopeFromDaemon(this.daemon, config);
+    } else if (config.resume) {
+      this.accountScopeDigest = await queryAccountScope(this.sdk, config);
+    }
+    requireValue(this.phase === 'opening', 'session_closed');
+    if (this.accountScopeDigest) {
+      requireValue(!config.expectedAccountScope || config.expectedAccountScope === this.accountScopeDigest,
+        'session_account_mismatch');
+    }
+    if (config.resume) {
+      const previous = await deadline(this.sdk.getSessionInfo(config.sessionID, { dir: config.cwd }));
+      requireValue(this.phase === 'opening', 'session_closed');
+      requireValue(previous?.sessionId === config.sessionID && previous.cwd
+        && samePath(absolute(previous.cwd), config.cwd), 'session_binding_mismatch');
+    }
+  }
+
   // Acquiring follows the interaction lifecycle; releasing must still go out after an interrupt.
   writeRequest(phase, toolUseID, signal) {
     const value = { phase, toolUseID };
@@ -110,18 +131,26 @@ export class QoderSession {
   }
   options() {
     const config = this.config;
-    return { auth: authentication(this.sdk, config), cwd: config.cwd,
-      pathToQoderCLIExecutable: config.cliPath, ...modelPolicy(config.model, config.effort),
-      transport: this.sdk.ProcessTransport.default, executable: process.execPath,
+    const daemonBacked = Boolean(this.daemon);
+    return {
+      ...(daemonBacked
+        ? { daemon: this.daemon }
+        : {
+          auth: authentication(this.sdk, config),
+          pathToQoderCLIExecutable: config.cliPath,
+          transport: this.sdk.ProcessTransport.default,
+          executable: process.execPath,
+          spawnQoderCLIProcess: options => this.processes.spawn(options),
+          ...(config.proxy ? { proxy: config.proxy } : {}),
+        }),
+      cwd: config.cwd, ...modelPolicy(config.model, config.effort),
       onAuthExpired: () => { this.authenticationExpired = true; },
-      spawnQoderCLIProcess: options => this.processes.spawn(options),
       ...(config.resume ? { resume: config.sessionID } : { sessionId: config.sessionID }),
       persistSession: config.persist, includePartialMessages: true,
       ...(this.skillStage ? { additionalDirectories: this.skillStage.additionalDirectories } : {}),
       extraArgs: { 'replay-user-messages': null }, settingSources: ['user'],
       settings: {}, tools: this.policy.tools, skills: config.skills, mcpServers: config.mcpServers,
-      strictMcpConfig: true, permissionMode: sdkPermissionMode(config.permissionMode), maxTurns: 100,
-      ...(config.proxy ? { proxy: config.proxy } : {}),
+      strictMcpConfig: true, ...sdkPermissionOptions(config.permissionMode, daemonBacked), maxTurns: 100,
       hooks: { PreToolUse: [{ ...(this.admission ? { timeout: hookTimeoutSeconds } : {}),
         hooks: [(input, id, options) => this.preTool(input, id, options)] }],
       PostToolUse: [{ hooks: [async (input, id) => { await this.postTool(input, id); return {}; }] }],
@@ -287,6 +316,7 @@ export class QoderSession {
       this.interactions.abort(); this.queue.cancelPending(); this.input.close();
       // Opening can include an account preflight as well as SDK prewarming.
       await this.openingWork;
+      try { await this.daemonStart; } catch {}
       try { await this.startup; } catch {}
       for (const [stage, close] of [
         ['background', () => stopChildren(this.query, this.projection, this.nativeCapabilities)],
@@ -296,7 +326,12 @@ export class QoderSession {
       }
       // A terminal event is safe only after every owned process has exited.
       const failures = [];
-      for (const close of [() => this.processes.close(), () => this.sdkLease?.release(true)]) {
+      const stopDaemon = async () => {
+        if (!this.daemon || typeof this.daemon.stop !== 'function') return;
+        try { await this.daemon.stop(); }
+        catch (error) { throw new HostError('process_exit_unconfirmed', error); }
+      };
+      for (const close of [() => this.processes.close(), stopDaemon, () => this.sdkLease?.release(true)]) {
         try { await close(); } catch (error) { failures.push(error); }
       }
       // Leases stay held while an owned process may still be writing.

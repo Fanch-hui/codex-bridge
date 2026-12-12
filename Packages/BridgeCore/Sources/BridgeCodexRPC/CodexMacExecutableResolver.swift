@@ -95,6 +95,8 @@
         "/sw/bin",
         join(home, "bin"),
         join(home, ".local", "bin"),
+        join(home, ".codex", "packages", "standalone", "current", "bin"),
+        join(home, ".codex", "bin"),
         join(home, ".cargo", "bin"),
         join(home, ".bun", "bin"),
         join(home, ".volta", "bin"),

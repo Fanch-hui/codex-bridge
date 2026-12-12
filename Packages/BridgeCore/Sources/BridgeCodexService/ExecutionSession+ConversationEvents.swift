@@ -33,23 +33,46 @@ extension ExecutionSession {
       else {
         throw ExecutionServiceError.protocolViolation("reasoning text delta")
       }
-      try requireActiveEvidence(threadID: delta.threadId, turnID: delta.turnId)
-      guard isPrimaryBinding(threadID: delta.threadId, turnID: delta.turnId) else { return }
-      try ExecutionValidation.streamDelta(
-        delta.delta, field: "reasoningDelta.delta", maximumBytes: Int.max)
-      let event = try ExecutionReasoningDelta(
-        threadID: delta.threadId,
-        turnID: delta.turnId,
-        itemID: delta.itemId,
-        delta: OutboundContentSecurity.redacted(delta.delta, maximumUTF8Bytes: 64 * 1_024)
-      )
-      await yield(.reasoningDelta(event))
+      try await emitReasoningDelta(
+        threadID: delta.threadId, turnID: delta.turnId, itemID: delta.itemId, delta: delta.delta)
     } catch {
       await fail(
         code: "invalid_reasoning_delta",
         summary: "Codex emitted an invalid reasoning delta."
       )
     }
+  }
+
+  func receiveReasoningSummaryTextDelta(_ notification: RPCNotification) async {
+    do {
+      guard case .reasoningSummaryTextDelta(let delta) = try notification.decodedCodexNotification()
+      else {
+        throw ExecutionServiceError.protocolViolation("reasoning summary text delta")
+      }
+      try await emitReasoningDelta(
+        threadID: delta.threadId, turnID: delta.turnId, itemID: delta.itemId, delta: delta.delta)
+    } catch {
+      await fail(
+        code: "invalid_reasoning_delta",
+        summary: "Codex emitted an invalid reasoning delta."
+      )
+    }
+  }
+
+  private func emitReasoningDelta(
+    threadID: String, turnID: String, itemID: String, delta: String
+  ) async throws {
+    try requireActiveEvidence(threadID: threadID, turnID: turnID)
+    guard isPrimaryBinding(threadID: threadID, turnID: turnID) else { return }
+    try ExecutionValidation.streamDelta(
+      delta, field: "reasoningDelta.delta", maximumBytes: Int.max)
+    let event = try ExecutionReasoningDelta(
+      threadID: threadID,
+      turnID: turnID,
+      itemID: itemID,
+      delta: OutboundContentSecurity.redacted(delta, maximumUTF8Bytes: 64 * 1_024)
+    )
+    await yield(.reasoningDelta(event))
   }
 
   func receiveMcpToolCallProgress(_ notification: RPCNotification) async {

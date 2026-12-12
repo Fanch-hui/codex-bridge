@@ -91,6 +91,7 @@ async function runCLIChild({ context, cwd, task, signal, model, thinkingLevel, o
   }
   const promptID = randomUUID();
   const args = [...invocation.slice(1), "--mode", "rpc", "--no-session", "--no-extensions",
+    ...(context.builtinLlamaCpp === true ? ["-e", "builtin:llama.cpp"] : []),
     "-e", childPolicyPath, "--no-skills", "--no-prompt-templates", "--no-themes",
     "--no-approve", "--offline", "--tools", "read,grep,find,ls"];
   for (const skillPath of context.skillPaths) args.push("--skill", skillPath);

@@ -15,6 +15,18 @@ protocol IPCReadDeadlineTransport: ServiceRequestTransport {
   func perform(_ data: Data, readResponseTimeout: TimeInterval?) async throws -> Data
 }
 
+protocol IPCTypedRequestTransport: ServiceRequestTransport {
+  func perform(_ data: Data, request: IPCClientRequestMetadata) async throws -> Data
+}
+
+/// Timeout information for a request already encoded by the client.
+/// Transport metadata is kept local and does not replace validation at the service.
+struct IPCClientRequestMetadata: Sendable {
+  let operation: BridgeServiceIPCOperation
+  var providerAction: String?
+  var installsDesktopConnector = false
+}
+
 /// Server-side channel for pushing stream frames to one connected shell.
 public protocol ServiceStreamSink: AnyObject, Sendable {
   func push(_ payload: Data)
@@ -39,7 +51,7 @@ public enum ServiceTransportFactory {
 extension BridgeServiceIPCOperation {
   var workbenchReadResponseTimeout: TimeInterval? {
     switch self {
-    case .listProjects:
+    case .listProjects, .getProjectProgress:
       // Git checks can use the full work budget; leave time for admission and response delivery.
       TimeInterval(BridgeServiceIPC.requestWorkBudgetSeconds + 10)
     case .getWorkbenchSettings: 10
@@ -55,6 +67,7 @@ struct ServiceResponseTimeout: LocalizedError {
 final class IPCResponseCompletion: @unchecked Sendable {
   private let lock = NSLock()
   private var continuation: CheckedContinuation<Data, any Error>?
+  private var timer: (any DispatchSourceTimer)?
 
   init(_ continuation: CheckedContinuation<Data, any Error>) {
     self.continuation = continuation
@@ -73,18 +86,29 @@ final class IPCResponseCompletion: @unchecked Sendable {
     throwing error: any Error,
     onTimeout: @escaping @Sendable () -> Void = {}
   ) {
-    DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in
-      guard let continuation = self?.takeContinuation() else { return }
-      onTimeout()
-      continuation.resume(throwing: error)
+    lock.withLock {
+      // A socket response can complete before the call to writeFrame returns.
+      guard continuation != nil, timer == nil else { return }
+      let source = DispatchSource.makeTimerSource(queue: .global())
+      source.schedule(deadline: .now() + seconds)
+      source.setEventHandler { [weak self] in
+        guard let continuation = self?.takeContinuation() else { return }
+        onTimeout()
+        continuation.resume(throwing: error)
+      }
+      timer = source
+      source.activate()
     }
   }
 
   private func takeContinuation() -> CheckedContinuation<Data, any Error>? {
-    lock.withLock {
-      let pending = continuation
+    let (pending, timeout) = lock.withLock {
+      let state = (continuation, timer)
       continuation = nil
-      return pending
+      timer = nil
+      return state
     }
+    timeout?.cancel()
+    return pending
   }
 }

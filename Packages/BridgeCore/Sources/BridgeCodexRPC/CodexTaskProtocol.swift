@@ -467,6 +467,14 @@ public struct ReasoningTextDeltaNotification: Codable, Equatable, Sendable {
   public let delta: String
 }
 
+public struct ReasoningSummaryTextDeltaNotification: Codable, Equatable, Sendable {
+  public let threadId: String
+  public let turnId: String
+  public let itemId: String
+  public let summaryIndex: Int
+  public let delta: String
+}
+
 public struct McpToolCallProgressNotification: Codable, Equatable, Sendable {
   public let threadId: String
   public let turnId: String
@@ -480,6 +488,7 @@ public enum CodexNotification: Equatable, Sendable {
   case turnCompleted(TurnNotification)
   case agentMessageDelta(AgentMessageDeltaNotification)
   case reasoningTextDelta(ReasoningTextDeltaNotification)
+  case reasoningSummaryTextDelta(ReasoningSummaryTextDeltaNotification)
   case mcpToolCallProgress(McpToolCallProgressNotification)
   case unknown(RPCNotification)
 }
@@ -497,6 +506,9 @@ extension RPCNotification {
       return .agentMessageDelta(try decodeParams(AgentMessageDeltaNotification.self))
     case "item/reasoning/textDelta":
       return .reasoningTextDelta(try decodeParams(ReasoningTextDeltaNotification.self))
+    case "item/reasoning/summaryTextDelta":
+      return .reasoningSummaryTextDelta(
+        try decodeParams(ReasoningSummaryTextDeltaNotification.self))
     case "item/mcpToolCall/progress":
       return .mcpToolCallProgress(try decodeParams(McpToolCallProgressNotification.self))
     default:

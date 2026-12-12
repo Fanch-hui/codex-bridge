@@ -89,28 +89,32 @@ struct AntigravityCLIHelpFacts: Equatable, Sendable {
       with: "",
       options: .regularExpression
     )
-    let lines = plain.split(separator: "\n", omittingEmptySubsequences: false).map {
-      $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    var flags: [Substring: Substring] = [:]
+    for line in plain.lowercased().split(whereSeparator: \.isNewline) {
+      let option = line.drop(while: \.isWhitespace)
+      let flag = option.prefix { !$0.isWhitespace && $0 != "=" }
+      guard flag.hasPrefix("--"), flags[flag] == nil else { continue }
+      // The input flag may describe a required output flag and its values on the same line.
+      let description = option.dropFirst(flag.count)
+      let end = description.range(of: "--")?.lowerBound ?? description.endIndex
+      flags[flag] = description[..<end]
     }
-    let inputLine = lines.first(where: { $0.contains("--input-format") }) ?? ""
-    let outputLine = lines.first(where: { $0.contains("--output-format") }) ?? ""
-    let modeLine = lines.first(where: { $0.contains("--mode") }) ?? ""
-    let effortLine = lines.first(where: { $0.contains("--effort") }) ?? ""
+    let inputLine = flags["--input-format"] ?? ""
+    let outputLine = flags["--output-format"] ?? ""
+    let modeLine = flags["--mode"] ?? ""
+    let effortLine = flags["--effort"] ?? ""
     let streamJSON = inputLine.contains("stream-json") && outputLine.contains("stream-json")
     let queuedTurns = inputLine.contains("runs a turn for each")
     return Self(
       supportsStreamJSON: streamJSON,
       supportsPlanMode: modeLine.contains("plan"),
       supportsAcceptEditsMode: modeLine.contains("accept-edits"),
-      supportsConversation: lines.contains(where: { $0.contains("--conversation") }),
-      supportsModel: lines.contains(where: { $0.contains("--model") }),
-      supportsEffort: effortLine.contains("--effort")
-        && ["low", "medium", "high"].allSatisfy(effortLine.contains),
+      supportsConversation: flags["--conversation"] != nil,
+      supportsModel: flags["--model"] != nil,
+      supportsEffort: ["low", "medium", "high"].allSatisfy(effortLine.contains),
       supportsQueuedTurns: streamJSON && queuedTurns,
-      supportsSandbox: lines.contains(where: { $0.contains("--sandbox") }),
-      supportsPermissionBypass: lines.contains(where: {
-        $0.contains("--dangerously-skip-permissions")
-      })
+      supportsSandbox: flags["--sandbox"] != nil,
+      supportsPermissionBypass: flags["--dangerously-skip-permissions"] != nil
     )
   }
 }

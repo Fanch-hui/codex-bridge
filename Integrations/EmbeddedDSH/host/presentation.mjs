@@ -74,8 +74,15 @@ export function present(value, limit = 65536, stringLimit = 16384) {
   function visit(input, depth) {
     if (input === null || typeof input === 'boolean' || typeof input === 'number') { remaining -= 16; return input; }
     if (typeof input === 'string') {
-      const bytes = Buffer.from(input);
-      const take = Math.max(0, Math.min(bytes.length, stringLimit, remaining));
+      const budget = Math.max(0, Math.min(stringLimit, remaining));
+      if (input.length * 3 <= budget) {
+        remaining -= Buffer.byteLength(input);
+        return input;
+      }
+      // UTF-8 uses at least one byte per UTF-16 code unit. Include one extra
+      // code unit so a surrogate pair crossing the boundary is encoded intact.
+      const bytes = Buffer.from(input.slice(0, budget + 1));
+      const take = Math.min(bytes.length, budget);
       remaining -= take;
       return take === bytes.length ? input : `${bytes.subarray(0, take).toString('utf8')}…`;
     }
@@ -107,7 +114,8 @@ export function present(value, limit = 65536, stringLimit = 16384) {
 export function presentHistory(records, limit = 4 * 1024 * 1024) {
   const selected = [];
   let bytes = 0;
-  for (const record of [...records].reverse()) {
+  for (let index = records.length - 1; index >= 0; index--) {
+    const record = records[index];
     const item = record?.event ? { ...present(record), event: presentEvent(record.event) } : present(record);
     const size = Buffer.byteLength(JSON.stringify(item));
     if (bytes + size > limit) break;

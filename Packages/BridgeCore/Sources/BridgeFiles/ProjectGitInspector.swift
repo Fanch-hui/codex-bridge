@@ -8,43 +8,19 @@ public struct ProjectGitInspector: Sendable {
   public init() {}
 
   public func changes(root: RegisteredRoot) async throws -> ProjectChangesResult {
-    try root.validateCurrentIdentity()
-    let workingDirectory = try OpenedWorkingDirectory(
-      canonicalURL: URL(fileURLWithPath: root.canonicalPath, isDirectory: true))
+    let deadline = ContinuousClock.now.advanced(by: .seconds(20))
     let git = try Self.gitExecutable()
-
-    let status = try await runGit(
-      git: git,
-      workingDirectory: workingDirectory,
-      arguments: [
-        "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all", "--",
-      ]
-    )
-    if isGitRepositoryFailure(status) {
+    let workingDirectory = try openWorkingDirectory(root)
+    guard
+      let status = try await readStatus(
+        git: git, workingDirectory: workingDirectory, deadline: deadline)
+    else {
       return ProjectChangesResult(
-        changedFiles: [],
-        diff: "",
-        additions: 0,
-        deletions: 0,
-        truncated: false,
-        notGitRepository: true
-      )
+        changedFiles: [], diff: "", additions: 0, deletions: 0, truncated: false,
+        notGitRepository: true)
     }
-    try requireSuccess(status)
-
-    async let diffTask = runGit(
-      git: git,
-      workingDirectory: workingDirectory,
-      arguments: ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--"]
-    )
-    async let cachedTask = runGit(
-      git: git,
-      workingDirectory: workingDirectory,
-      arguments: ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", "--"]
-    )
-    let (diff, cached) = try await (diffTask, cachedTask)
-    try requireSuccess(diff)
-    try requireSuccess(cached)
+    let (diff, cached) = try await readDiffs(
+      git: git, workingDirectory: workingDirectory, options: [], deadline: deadline)
     let changedFiles = try parseStatus(status)
     let combined = combine(diff.standardOutput, cached.standardOutput)
     let stats = diffStatistics(combined)
@@ -57,6 +33,85 @@ public struct ProjectGitInspector: Sendable {
       truncated: output.truncated,
       notGitRepository: false
     )
+  }
+
+  package func changeSummary(
+    root: RegisteredRoot, deadline: ContinuousClock.Instant
+  ) async throws -> ProjectChangeSummary {
+    let git = try Self.gitExecutable()
+    let workingDirectory = try openWorkingDirectory(root)
+    guard
+      let status = try await readStatus(
+        git: git, workingDirectory: workingDirectory, deadline: deadline)
+    else {
+      return ProjectChangeSummary(
+        changedFiles: 0, additions: 0, deletions: 0, notGitRepository: true)
+    }
+    let (diff, cached) = try await readDiffs(
+      git: git, workingDirectory: workingDirectory, options: ["--shortstat"], deadline: deadline)
+    let unstagedStats = try shortStatistics(diff.standardOutput)
+    let stagedStats = try shortStatistics(cached.standardOutput)
+    return ProjectChangeSummary(
+      changedFiles: try parseStatus(status).count,
+      additions: unstagedStats.additions + stagedStats.additions,
+      deletions: unstagedStats.deletions + stagedStats.deletions,
+      notGitRepository: false)
+  }
+
+  private func openWorkingDirectory(_ root: RegisteredRoot) throws -> OpenedWorkingDirectory {
+    try root.validateCurrentIdentity()
+    return try OpenedWorkingDirectory(
+      canonicalURL: URL(fileURLWithPath: root.canonicalPath, isDirectory: true))
+  }
+
+  private func readStatus(
+    git: String, workingDirectory: OpenedWorkingDirectory, deadline: ContinuousClock.Instant
+  ) async throws -> BoundedProcessResult? {
+    let status = try await runGit(
+      git: git, workingDirectory: workingDirectory,
+      arguments: [
+        "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all", "--",
+      ],
+      deadline: deadline)
+    if isGitRepositoryFailure(status) { return nil }
+    try requireSuccess(status)
+    return status
+  }
+
+  private func readDiffs(
+    git: String, workingDirectory: OpenedWorkingDirectory, options: [String],
+    deadline: ContinuousClock.Instant
+  ) async throws -> (BoundedProcessResult, BoundedProcessResult) {
+    let arguments = ["--no-ext-diff", "--no-textconv", "--no-color"] + options + ["--"]
+    async let diffTask = runGit(
+      git: git, workingDirectory: workingDirectory, arguments: ["diff"] + arguments,
+      deadline: deadline)
+    async let cachedTask = runGit(
+      git: git, workingDirectory: workingDirectory, arguments: ["diff", "--cached"] + arguments,
+      deadline: deadline)
+    let (diff, cached) = try await (diffTask, cachedTask)
+    try requireSuccess(diff)
+    try requireSuccess(cached)
+    return (diff, cached)
+  }
+
+  private func shortStatistics(_ data: Data) throws -> (additions: Int, deletions: Int) {
+    var additions = 0
+    var deletions = 0
+    // The forced C locale uses these fields, omitting counters with a zero value.
+    for counter in String(decoding: data, as: UTF8.self).split(separator: ",") {
+      let fields = counter.split(whereSeparator: \.isWhitespace)
+      guard (2...3).contains(fields.count), let count = Int32(fields[0]), count >= 0 else {
+        throw ProjectGitInspectorError.malformedStatistics
+      }
+      switch fields[1] {
+      case "insertion(+)", "insertions(+)": additions = Int(count)
+      case "deletion(-)", "deletions(-)": deletions = Int(count)
+      case "file", "files": continue
+      default: throw ProjectGitInspectorError.malformedStatistics
+      }
+    }
+    return (additions, deletions)
   }
 
   private func isGitRepositoryFailure(_ result: BoundedProcessResult) -> Bool {
@@ -81,9 +136,13 @@ public struct ProjectGitInspector: Sendable {
   private func runGit(
     git: String,
     workingDirectory: OpenedWorkingDirectory,
-    arguments: [String]
+    arguments: [String],
+    deadline: ContinuousClock.Instant
   ) async throws -> BoundedProcessResult {
     try workingDirectory.validatePathIdentity()
+    try Task.checkCancellation()
+    let remaining = ContinuousClock.now.duration(to: deadline)
+    guard remaining > .zero else { throw BoundedProcessError.timedOut }
     let runner = BoundedProcessRunner()
     return try await runner.run(
       BoundedProcessConfiguration(
@@ -91,7 +150,7 @@ public struct ProjectGitInspector: Sendable {
         arguments: Self.globalGitArguments + arguments,
         workingDirectory: workingDirectory,
         environment: Self.gitEnvironment(),
-        timeout: .seconds(10),
+        timeout: min(remaining, .seconds(10)),
         terminationGracePeriod: .seconds(1),
         maximumStandardOutputBytes: 200 * 1_024,
         maximumStandardErrorBytes: 64 * 1_024
@@ -240,4 +299,12 @@ private enum ProjectGitInspectorError: Error, Equatable, Sendable {
   case commandFailed
   case commandOutputLimitExceeded
   case malformedStatus
+  case malformedStatistics
+}
+
+package struct ProjectChangeSummary: Sendable {
+  package let changedFiles: Int
+  package let additions: Int
+  package let deletions: Int
+  package let notGitRepository: Bool
 }

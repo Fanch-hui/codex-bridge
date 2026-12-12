@@ -85,10 +85,16 @@ struct DesktopProjectsInput: Equatable {
   let selectedThread: MCPThreadReadPage?
   let skills: [MCPServiceSkill]
   let connectionState: BridgeServiceConnectionState
+  let progress: [BridgeProjectProgressSummary]
+  let progressDetail: BridgeProjectProgressDetail?
+  let progressSupported: Bool
 
   @MainActor
   init(_ model: BridgeServiceAppModel, tasksRevision: Int) {
     self.tasksRevision = tasksRevision
+    progress = model.projectProgress
+    progressDetail = model.projectProgressDetail
+    progressSupported = model.projectProgressSupported
     projects = model.projects
     projectPaths = model.projectPaths
     projectRootChanges = model.projectRootChanges

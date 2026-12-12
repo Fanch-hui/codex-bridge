@@ -79,6 +79,14 @@ extension BridgeServiceRequestController {
         operationID: detail.operationID,
         sessionID: detail.sessionID
       )
+    case .projectPlanConflict:
+      return .init(
+        code: "project_plan_conflict",
+        message: "The project plan changed. Reload it and try again.",
+        retryable: true
+      )
+    case .projectPlanItemNotFound:
+      return .init(code: "project_plan_item_not_found", message: "The plan item no longer exists.")
     case .fileRevisionConflict:
       return .init(
         code: "file_revision_conflict",

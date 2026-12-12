@@ -24,6 +24,8 @@ public enum ServiceTaskEventKind: String, Codable, CaseIterable, Sendable {
 }
 
 public struct ServiceTaskEventDraft: Codable, Equatable, Sendable {
+  static let maximumSummaryBytes = 8 * 1_024
+
   public let kind: ServiceTaskEventKind
   public let summary: String
   public let details: String?
@@ -35,7 +37,8 @@ public struct ServiceTaskEventDraft: Codable, Equatable, Sendable {
     details: String? = nil,
     createdAt: Date
   ) throws {
-    try ServiceValidation.text(summary, field: "taskEvent.summary", maximumBytes: 8 * 1_024)
+    try ServiceValidation.text(
+      summary, field: "taskEvent.summary", maximumBytes: Self.maximumSummaryBytes)
     try ServiceValidation.optionalText(
       details, field: "taskEvent.details", maximumBytes: 64 * 1_024)
     try ServiceValidation.date(createdAt, field: "taskEvent.createdAt")
@@ -197,7 +200,8 @@ public struct ServiceTaskEventRecord: Codable, Equatable, Sendable {
   ) throws {
     guard id > 0 else { throw ServiceStoreError.invalidArgument("taskEvent.id") }
     try ServiceValidation.identifier(taskID.rawValue, field: "taskEvent.taskID", maximumBytes: 128)
-    try ServiceValidation.text(summary, field: "taskEvent.summary", maximumBytes: 8 * 1_024)
+    try ServiceValidation.text(
+      summary, field: "taskEvent.summary", maximumBytes: ServiceTaskEventDraft.maximumSummaryBytes)
     try ServiceValidation.optionalText(
       details, field: "taskEvent.details", maximumBytes: 64 * 1_024)
     try ServiceValidation.date(createdAt, field: "taskEvent.createdAt")

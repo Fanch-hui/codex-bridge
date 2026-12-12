@@ -2,10 +2,15 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-const quotaMessageBefore = String.raw`\u6062\u590D\u540E\u5237\u65B0\u6A21\u578B\u3002`;
-const quotaMessageAfter = String.raw`\u6062\u590D\u540E\u7EE7\u7EED\u5BF9\u8BDD\u3002`;
-
 const patches = [
+  {
+    path: 'lib/auth/index.js',
+    sha256: '1bb8b956c6b7b79c8fda5141490e3e2b62d09f665a5cb162f75f3bc3842cdf27',
+    replacements: [[
+      "url.searchParams.set('agent_name_hint', 'DSH ChatGPT SIWC');",
+      "url.searchParams.set('agent_name_hint', 'Codex Bridge');"
+    ]]
+  },
   {
     path: 'lib/index.js',
     sha256: '06749836da37e46e5b895764a9d6897fc89df32c0d4a64ac1ea77f8448313898',
@@ -19,7 +24,7 @@ const patches = [
   },
   {
     path: 'lib/api/controller.js',
-    sha256: '1efe2df983bcb41b3db1fce23246d5d7ed12e84375043507c8d77b4fb15d2247',
+    sha256: 'f6193b16f3a7ad5602274450b5eaec0b0f3344125f0a4a329ec9a22ded3cdf2c',
     replacements: [
       ["this.error = 'ChatGPT 连接操作失败，请检查网络后重试。';",
         "this.error = 'ChatGPT 连接操作失败，原因未识别。';"],
@@ -31,21 +36,6 @@ const patches = [
         `await this.store.connect(value).catch(() => {
                         throw new AuthError('credential_store_failed', 'ChatGPT 已授权，但无法保存登录凭据，请检查系统凭据存储后重新登录。');
                     });`],
-      [
-        '            onUsage: (usage, connection) => this.recordUsage(usage, connection),\n',
-        '            onUsage: (usage, connection) => this.recordUsage(usage, connection),\n' +
-        '            onSuccess: connection => {\n' +
-        '                if (connection.signal?.aborted) return;\n' +
-        "                this.availability = 'ready';\n" +
-        '                this.error = undefined;\n' +
-        '            },\n'
-      ],
-      [
-        "        if (this.availability === 'usage-limited') {\n" +
-        "            throw new LlmError('ChatGPT 计划用量已达上限，请管理用量后刷新模型。', 'QUOTA');\n" +
-        '        }\n',
-        ''
-      ],
       // The catalog's context_window is a default compaction window; max_context_window is the
       // model capacity. Without an explicit override, report and plan against the capacity.
       [
@@ -56,33 +46,15 @@ const patches = [
   },
   {
     path: 'lib/provider/adapter.js',
-    sha256: '14cd80d49a8c7ce425d4e8cca53be63b139ec9c167a33c5671a19fd1993eb794',
+    sha256: '0f96af9499c14be80a4f1ed67efa2ed72dfd12521810cced6644b4f3877cf062',
     replacements: [[
-      "                                    await this.dependencies.onCapability?.(options.model, cap, 'supported', connection);\n" +
-      '                            }\n                        }\n                        else {',
-      "                                    await this.dependencies.onCapability?.(options.model, cap, 'supported', connection);\n" +
-      '                            }\n' +
-      '                            this.dependencies.onSuccess?.(connection);\n' +
-      '                        }\n                        else {'
-    ], [
       '            ...(contextWindow === undefined ? {} : { context: { contextWindow } }),\n',
       '            ...((contextWindow ?? selected.maxContextWindow) === undefined ? {} :\n' +
       '                { context: { contextWindow: contextWindow ?? selected.maxContextWindow } }),\n'
     ]]
-  },
-  {
-    path: 'lib/client/Settings.js',
-    sha256: 'fede1e2b6e9dfce098fda3d977d410e7f20c28616c6a5e4b253b7684ff88e342',
-    replacements: [[quotaMessageBefore, quotaMessageAfter]]
-  },
-  {
-    path: 'lib/client.js',
-    sha256: 'e7f013e88207ac73a5286ffa9b7716766e66c32b2a72323453b00d98e7033e6e',
-    replacements: [[quotaMessageBefore, quotaMessageAfter]]
   }
 ];
 
-// Backport upstream a7922c8 to the published 0.9.7 runtime until the fix is released.
 export async function patchSiwc(packageRoot) {
   const results = await Promise.all(patches.map(async ({ path, sha256, replacements }) => {
     const filename = join(packageRoot, path);

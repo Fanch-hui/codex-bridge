@@ -3,7 +3,9 @@ import { validateConfiguration } from './configuration.mjs';
 import { createPolicy } from './policy.mjs';
 import { clipResultSummary, MessageProjection } from './events.mjs';
 import { ClaudeProcesses } from './process.mjs';
-import { catalog, inspectCLI, loadSDK, sdkVersion, supportsLiteralPrompts } from './sdk.mjs';
+import {
+  catalog, inspectCLI, loadSDK, sdkVersion, supportsLiteralPrompts, supportsMcpServersViaInitialize,
+} from './sdk.mjs';
 import { deadline, HostError, identifier, requireValue, samePath, absolute, uuid } from './validation.mjs';
 import { workspaceFileServer } from './workspace-files.mjs';
 import { WriteAdmission, hookTimeoutSeconds } from './write-admission.mjs';
@@ -34,6 +36,7 @@ export class ClaudeSession {
     try {
       const inspection = await this.inspectCLI(this.config);
       requireValue(supportsLiteralPrompts(inspection.cliVersion), 'cli_incompatible');
+      this.cliVersion = inspection.cliVersion;
       if (this.config.expectedAccountScope) {
         requireValue(inspection.configScopeDigest === this.config.expectedAccountScope, 'session_account_mismatch');
       }
@@ -63,6 +66,9 @@ export class ClaudeSession {
       const initialization = await deadline(this.query.initializationResult());
       requireValue(initialization.hooks_applied === true && initialization.hook_on_failure_supported === true,
         'cli_hook_enforcement_unavailable');
+      if (this.usesInitializeMcpDelivery) {
+        requireValue(initialization.mcp_servers_applied === true, 'cli_mcp_servers_unavailable');
+      }
       let models = [];
       let catalogUnavailable = false;
       if (wantsCatalog || probe) {
@@ -123,15 +129,19 @@ export class ClaudeSession {
 
   options() {
     const config = this.config;
+    const hasExternalMCP = !this.workspaceServer && Object.keys(config.mcpServers ?? {}).length > 0;
+    const mcpServersDelivery = supportsMcpServersViaInitialize(this.cliVersion ?? '') ? 'initialize' : 'argv';
+    this.usesInitializeMcpDelivery = hasExternalMCP && mcpServersDelivery === 'initialize';
     return {
       cwd: config.cwd, pathToClaudeCodeExecutable: config.cliPath,
       ...(config.resume ? { resume: config.sessionID } : config.sessionID ? { sessionId: config.sessionID } : {}),
       ...(config.model ? { model: config.model } : {}), ...(config.effort ? { effort: config.effort } : {}),
       persistSession: !this.probe, includePartialMessages: true,
       systemPrompt: { type: 'preset', preset: 'claude_code' },
-      settingSources: [], autoMemoryEnabled: false, skills: [],
+      settingSources: [], settings: { autoMemoryEnabled: false }, skills: [],
       tools: this.policy.tools, mcpServers: this.workspaceServer
         ? { bridge_workspace: this.workspaceServer } : config.mcpServers, strictMcpConfig: true,
+      ...(hasExternalMCP ? { mcpServersDelivery } : {}),
       permissionMode: config.mode === 'read-only' ? 'plan' : 'default',
       spawnClaudeCodeProcess: options => this.processes.spawn(options, config.cliPath),
       hooks: {
@@ -381,6 +391,12 @@ function resultErrorCode(value, assistantError) {
     gateway_signin_required: 'authentication_required', gateway_access_denied: 'permission_denied',
     cli_version_too_old: 'cli_incompatible', session_held_by_background: 'session_busy',
     cwd_unavailable: 'project_unavailable', sandbox_required_unavailable: 'sandbox_unavailable',
+    org_signin_ended: 'authentication_required', org_config_refused: 'permission_denied',
+    provider_not_allowed: 'permission_denied',
+    consumer_terms_review_in_terminal: 'authentication_required',
+    consumer_terms_accept_on_web: 'authentication_required',
+    resume_target_not_found: 'session_binding_mismatch',
+    config_file_invalid: 'invalid_configuration', shell_tool_missing: 'native_tools_unavailable',
   };
   const terminal = {
     blocking_limit: 'rate_limit', rapid_refill_breaker: 'rate_limit', budget_exhausted: 'budget_exhausted',

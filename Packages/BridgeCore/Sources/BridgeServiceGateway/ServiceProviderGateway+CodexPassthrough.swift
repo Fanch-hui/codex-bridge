@@ -167,8 +167,13 @@ extension ServiceProviderGateway {
     ])
     let outgoing = codexUpstreamRequest(
       request, target: target, timeout: TimeInterval(min(15, deadlines.requestSeconds)))
-    return try await ModelGatewayUpstreamRelay.read(
-      request: outgoing, maximumBytes: 8 * 1024 * 1024)
+    let key = CodexOfficialCatalogRequests.Key(
+      account: .init(request: request, query: query), url: target,
+      userAgent: outgoing.value(forHTTPHeaderField: "User-Agent"), timeout: outgoing.timeoutInterval
+    )
+    return try await codexCatalogRequests.fetch(key) {
+      try await ModelGatewayUpstreamRelay.read(request: outgoing, maximumBytes: 8 * 1024 * 1024)
+    }
   }
 
   @discardableResult
@@ -300,15 +305,18 @@ extension ServiceProviderGateway {
 
   static let codexInferenceHeaders: Set<String> = [
     "accept", "openai-beta", "session-id", "thread-id", "x-client-request-id",
-    "x-codex-beta-features",
+    "x-codex-beta-features", "x-codex-guardian",
     "x-codex-turn-state", "x-codex-turn-metadata", "x-codex-window-id", "x-codex-parent-thread-id",
     "x-codex-installation-id", "x-codex-routing-hint", "x-openai-subagent",
     "x-openai-internal-codex-responses-lite",
+    "traceparent", "tracestate", "x-oai-attestation", "x-responsesapi-include-timing-metrics",
   ]
 
   static let codexResponseHeaders: Set<String> = [
     "cache-control", "content-type", "retry-after", "www-authenticate", "x-request-id",
     "x-codex-turn-state", "x-codex-model", "x-codex-models-etag",
+    "x-codex-active-limit", "x-codex-plan-type",
+    "x-codex-safety-buffering-enabled", "x-codex-safety-buffering-faster-model",
     "x-codex-primary-used-percent", "x-codex-primary-window-minutes", "x-codex-primary-reset-at",
     "x-codex-secondary-used-percent", "x-codex-secondary-window-minutes",
     "x-codex-secondary-reset-at",
@@ -326,10 +334,10 @@ struct CodexUpstreamEndpoints: Sendable {
 }
 
 struct CodexOfficialModelCache {
-  struct Key: Hashable {
+  struct Key: Hashable, Sendable {
     private let client: String
     private let generation: UInt64
-    private let identity: SHA256Digest
+    private let identity: Data
     private let account: String?
     private let originator: String?
     private let versionQuery: String
@@ -338,7 +346,7 @@ struct CodexOfficialModelCache {
       client = request.client.clientID
       generation = request.client.generation
       // Credential changes invalidate the account-scoped cache without retaining the bearer.
-      identity = SHA256.hash(data: Data((request.upstreamAuth?.authorization ?? "").utf8))
+      identity = Data(SHA256.hash(data: Data((request.upstreamAuth?.authorization ?? "").utf8)))
       account = request.upstreamAuth?.chatGPTAccountID
       originator = request.headers["originator"]
       versionQuery = query

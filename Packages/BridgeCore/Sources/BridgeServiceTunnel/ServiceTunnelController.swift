@@ -123,14 +123,27 @@ public actor ServiceTunnelController {
     await runtimeStatus.updateTunnel(state: TunnelLifecycle.stopped.rawValue)
   }
 
-  func startConfigured() async throws {
+  func startConfigured(replacingCurrent: Bool = false) async throws {
     let context = try configuredStartContext()
-    if try await currentManagerIsUsable() { return }
-    try await requireAvailableHelper(tunnelID: context.tunnelID)
-    guard context.tunnelID == tunnelID, context.httpProxy == httpProxy, !isShutdown else {
+    let observedGeneration = generation
+    let useCurrent =
+      if replacingCurrent {
+        false
+      } else {
+        try await currentManagerIsUsable(generation: observedGeneration)
+      }
+    guard observedGeneration == generation, enabled, !isShutdown,
+      context.tunnelID == tunnelID, context.httpProxy == httpProxy,
+      context.localMCPURL == localMCPURL, context.localMCPHeaderSecret == localMCPHeaderSecret
+    else {
       throw ServiceTunnelError.serviceStopped
     }
+    if useCurrent { return }
     let runGeneration = await prepareStart(tunnelID: context.tunnelID)
+    guard runGeneration == generation, enabled, !isShutdown else {
+      throw ServiceTunnelError.serviceStopped
+    }
+    try await requireAvailableHelper(tunnelID: context.tunnelID)
     do {
       try await launchCandidate(context: context, generation: runGeneration)
     } catch {
@@ -158,26 +171,28 @@ public actor ServiceTunnelController {
     return (tunnelID, localMCPURL, localMCPHeaderSecret, httpProxy)
   }
 
-  private func currentManagerIsUsable() async throws -> Bool {
+  private func currentManagerIsUsable(generation runGeneration: UInt64) async throws -> Bool {
     guard let current = manager else { return false }
     switch await current.state() {
     case .ready:
       return true
     case .starting, .authenticating, .connecting:
-      return try await waitForCurrentManager()
+      return try await waitForCurrentManager(generation: runGeneration)
     case .stopped, .failed, .degraded:
       return false
     }
   }
 
-  private func waitForCurrentManager() async throws -> Bool {
+  private func waitForCurrentManager(generation runGeneration: UInt64) async throws -> Bool {
     let clock = ContinuousClock()
     let startupTimeout = TunnelConfiguration.defaultReadinessTimeout + .seconds(20)
     let deadline = clock.now.advanced(by: startupTimeout)
     while clock.now < deadline {
       try await Task.sleep(for: .milliseconds(200))
-      guard !isShutdown, let active = manager else { return false }
-      switch await active.state() {
+      guard runGeneration == generation, !isShutdown, let active = manager else { return false }
+      let lifecycle = await active.state()
+      guard runGeneration == generation else { return false }
+      switch lifecycle {
       case .ready:
         await refresh(manager: active, scheduleRestart: true)
         return true
@@ -220,7 +235,7 @@ public actor ServiceTunnelController {
     let starting = ServiceTunnelSnapshot(
       configured: true,
       enabled: enabled,
-      helperAvailable: true,
+      helperAvailable: factory.helperAvailable(),
       tunnelID: tunnelID.rawValue,
       lifecycle: .starting,
       acceptsRemoteSubmissions: false,
@@ -258,6 +273,7 @@ public actor ServiceTunnelController {
       throw ServiceTunnelError.serviceStopped
     }
     await refresh(manager: candidate, scheduleRestart: true)
+    guard runGeneration == generation else { throw ServiceTunnelError.serviceStopped }
     beginMonitor(generation: runGeneration)
   }
 
@@ -266,7 +282,10 @@ public actor ServiceTunnelController {
       "[ServiceTunnelController] Tunnel start failed: %@",
       String(describing: error)
     )
-    if !(error is ServiceTunnelError), let diagnostics = await manager?.diagnostics() {
+    guard runGeneration == generation else { return }
+    let failedManager = manager
+    let diagnostics = await failedManager?.diagnostics()
+    if !(error is ServiceTunnelError), let diagnostics {
       NSLog(
         "[ServiceTunnelController] Diagnostics: stdout=%@, stderr=%@",
         diagnostics.standardOutput,
@@ -274,15 +293,8 @@ public actor ServiceTunnelController {
       )
     }
     guard runGeneration == generation else { return }
-    await failStart(candidate: manager, error: error)
-  }
-
-  private func failStart(
-    candidate: (any ServiceTunnelManaging)?,
-    error: any Error
-  ) async {
-    let diagnostics = await candidate?.diagnostics()
-    await candidate?.stop()
+    await failedManager?.stop()
+    guard runGeneration == generation else { return }
     manager = nil
     let actionRequired = diagnostics?.actionRequired == true || Self.requiresLocalAction(error)
     let failed = ServiceTunnelSnapshot(
@@ -303,8 +315,8 @@ public actor ServiceTunnelController {
         ? "Secure MCP Tunnel requires local action."
         : "Secure MCP Tunnel could not start."
     )
-    if !actionRequired, enabled, !isShutdown, !restartDelays.isEmpty {
-      beginRestart(generation: generation)
+    if runGeneration == generation, !actionRequired, enabled, !isShutdown, !restartDelays.isEmpty {
+      beginRestart(generation: runGeneration)
     }
   }
 

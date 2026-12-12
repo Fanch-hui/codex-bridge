@@ -17,7 +17,9 @@
     private(set) var defaultProjectID: String?
     private(set) var agentProviders: [IPCAgentProviderSummary] = []
     private(set) var agentInstallations: [IPCAgentInstallationSummary] = []
-    var selectedProjectID: String?
+    var selectedProjectID: String? {
+      didSet { if oldValue != selectedProjectID { progress.selectionDidChange() } }
+    }
     var selectedProviderID: String?
     var selectedInstallationID: String?
     private var projectLoading = false
@@ -32,6 +34,14 @@
     var agentSetupRefreshInFlight = false
     var agentSetupRequestGeneration = 0
     var agentOperationRevision = 0
+    /// True while the projects page is showing; service pushes only re-read progress then.
+    var isProjectsPageActive: @MainActor () -> Bool = { false }
+    private(set) lazy var progress = WindowsProjectProgressModel(
+      client: client,
+      selectedProjectID: { [weak self] in self?.selectedProjectID },
+      isActive: { [weak self] in self?.isProjectsPageActive() ?? false },
+      onChange: { [weak self] in self?.publishDisplay() }
+    )
     private var projectStatusText = "尚未加载项目。"
     private var projectListIssue: String?
     private var agentStatusText = "尚未加载 Agent 目录。"
@@ -245,7 +255,9 @@
         removeEnabled: projectActions && selectedProject != nil
           && selectedProjectID != defaultProjectID,
         statusText: projectStatusText,
-        projectItems: projectItems, projectListIssue: projectListIssue
+        projectItems: projectItems, projectListIssue: projectListIssue,
+        progress: progress.summaries, progressDetail: progress.detail,
+        canEditPlan: connected && progress.canEditPlan
       )
       let agentDisplay = WindowsAgentManagementDisplay(
         providerRows: providerPresentations.map(\.rowText),

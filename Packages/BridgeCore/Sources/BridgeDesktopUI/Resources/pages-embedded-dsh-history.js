@@ -105,6 +105,12 @@
   function create() {
     var sessionID, records, latestSeq, cursor, hasMore, projections, revision, stream, loaded, buffer, pageGeneration = 0;
 
+    // Published history is immutable. Copy only when a durable event follows a read.
+    function appendRecord(row) {
+      if (Object.isFrozen(records)) records = records.slice();
+      records.push(row);
+    }
+
     function reset(id) {
       pageGeneration++;
       sessionID = id; records = []; latestSeq = -1; cursor = -1; hasMore = false;
@@ -210,7 +216,7 @@
       var row = { type: "event", event: { type: event.type, seq: event.seq, data: event.payload } };
       if (event.surfaceOp !== undefined) row.event.surfaceOp = event.surfaceOp;
       if (Array.isArray(event.truncatedFields)) row.event.truncatedFields = event.truncatedFields;
-      records.push(row); latestSeq = event.seq; markSettlement(row);
+      appendRecord(row); latestSeq = event.seq; markSettlement(row);
       return { resync: false, changed: true };
     }
 
@@ -225,7 +231,7 @@
 
     function snapshot() {
       var output = streamOutput(stream), first = sequence(records[0]);
-      return { records: records.slice(), streamText: output.text, streamReasoning: output.reasoning, streamTools: output.tools,
+      return { records: Object.freeze(records), streamText: output.text, streamReasoning: output.reasoning, streamTools: output.tools,
         projections: projections, hasMore: hasMore, cursor: cursor, beforeSeq: first === null ? cursor + 1 : first,
         pageGeneration: pageGeneration };
     }

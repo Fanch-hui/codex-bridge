@@ -81,20 +81,24 @@
       defer { agentSetupRefreshInFlight = false }
       do {
         let values = try await client.agentSetups()
-        guard generation == agentSetupRequestGeneration else { return false }
-        var becameReady = false
-        for value in values {
-          if await applyAgentSetup(value) { becameReady = true }
+        guard generation == agentSetupRequestGeneration, agentSetupOperations != values else {
+          return false
         }
-        guard generation == agentSetupRequestGeneration else { return false }
+        let completed = ProjectAgentPresentation.completedSetups(
+          from: agentSetupOperations, to: values)
+        // Publish one authoritative snapshot before any further suspension.
         agentSetupOperations = values
         publishDisplay()
-        return becameReady
+        guard !completed.isEmpty else { return false }
+        await refreshAgents()
+        return true
       } catch { reportAgentFailure(BridgeServiceErrorMessage.message(error)) }
       return false
     }
 
     private func applyAgentSetup(_ value: IPCAgentSetupState) async -> Bool {
+      // Invalidate polls started while this command was outstanding.
+      agentSetupRequestGeneration &+= 1
       let previous = agentSetupOperations.first { $0.operationID == value.operationID }
       if let index = agentSetupOperations.firstIndex(where: { $0.operationID == value.operationID })
       {

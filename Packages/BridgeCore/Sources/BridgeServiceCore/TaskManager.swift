@@ -515,7 +515,7 @@ public actor ServiceTaskManager {
     try Task.checkCancellation()
     let finished = try await store.finishTaskBeforeStart(
       id: taskID, expectedQueued: expectedQueued,
-      event: ServiceTaskEventDraft(kind: eventKind, summary: summary, createdAt: now())
+      event: Self.displayEvent(kind: eventKind, summary: summary, createdAt: now())
     ) { task in
       try Self.apply(patch, to: task)
     }
@@ -556,7 +556,7 @@ public actor ServiceTaskManager {
     let updated = try current.replacingState(state, updatedAt: date)
     try await store.updateTask(
       updated,
-      event: ServiceTaskEventDraft(
+      event: Self.displayEvent(
         kind: eventKind,
         summary: summary,
         details: details,
@@ -565,6 +565,22 @@ public actor ServiceTaskManager {
       expectedStatus: expectedStatus
     )
     return updated
+  }
+
+  private static func displayEvent(
+    kind: ServiceTaskEventKind, summary: String, details: String? = nil, createdAt: Date
+  ) throws -> ServiceTaskEventDraft {
+    // Apply the event budget to the composed text without losing the task's result summary.
+    let maximumBytes = ServiceTaskEventDraft.maximumSummaryBytes
+    let displaySummary: String
+    if summary.utf8.count > maximumBytes {
+      try ServiceValidation.text(summary, field: "taskEvent.summary")
+      displaySummary = AgentProgressText.bounded(summary, maximumBytes: maximumBytes)
+    } else {
+      displaySummary = summary
+    }
+    return try ServiceTaskEventDraft(
+      kind: kind, summary: displaySummary, details: details, createdAt: createdAt)
   }
 
   private func beginMutation(taskID: TaskID) async throws {

@@ -124,9 +124,28 @@ export async function loadSDK(config) {
 export function authentication(sdk) {
   return sdk.qodercliAuth();
 }
+const authErrorCodes = new Set([
+  'authentication_required', 'auth_required', 'auth_expired',
+  'authentication_failed', 'auth_failed', 'unauthenticated',
+  'auth_payload_required',
+]);
 export function isSDKAuthenticationError(error) {
-  return error?.exitCode === 41 || error?.code === 'authentication_required'
+  const code = typeof error?.code === 'string' ? error.code.toLowerCase() : '';
+  return error?.exitCode === 41 || authErrorCodes.has(code)
     || (error?.result?.is_error === true && error.result.terminal_reason === 'auth_required');
+}
+export function isDaemonBackedProcessTransport(sdk) {
+  return typeof sdk?.startDaemon === 'function' && typeof sdk?.initDaemon !== 'function';
+}
+export function startManagedDaemon(sdk, config) {
+  return sdk.startDaemon({
+    auth: authentication(sdk, config),
+    pathToQoderCLIExecutable: config.cliPath,
+    launchMode: 'process',
+    executable: process.execPath,
+    initializeTimeoutMs: 30000,
+    ...(config.proxy ? { proxy: config.proxy } : {}),
+  });
 }
 export function validateSDKQuery(query) {
   for (const method of ['initializationResult', 'getAvailableModels', 'interrupt', 'close']) {
@@ -136,4 +155,11 @@ export function validateSDKQuery(query) {
 
 export function sdkPermissionMode(mode = 'default') {
   return { accept_edits: 'acceptEdits', bypass_permissions: 'bypassPermissions', dont_ask: 'dontAsk' }[mode] ?? mode;
+}
+
+export function sdkPermissionOptions(mode = 'default', daemonBacked = false) {
+  if (!daemonBacked) return { permissionMode: sdkPermissionMode(mode) };
+  if (mode === 'plan') return { permissionMode: 'default', planMode: true };
+  if (mode === 'dont_ask') return { permissionMode: 'default' };
+  return { permissionMode: sdkPermissionMode(mode) };
 }

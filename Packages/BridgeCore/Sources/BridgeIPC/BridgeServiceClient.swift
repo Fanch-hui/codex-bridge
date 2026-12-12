@@ -69,19 +69,22 @@ public actor BridgeServiceClient {
       payload: payload,
       requestID: requestID
     )
+    var request = IPCClientRequestMetadata(operation: operation)
+    switch operation {
+    case .providerGateway:
+      request.providerAction = (payload as? IPCProviderGatewayRequest)?.action
+    case .manageDeepSeekHarnessDesktop:
+      request.installsDesktopConnector =
+        (payload as? DeepSeekHarnessDesktopRequest)?.action == .installConnector
+    default:
+      break
+    }
     if operation == .listModels || operation == .getModelCatalog || operation == .listAgentModels
       || operation == .getAgentModelDefault
     {
-      return try await performModelRead(data, requestID: requestID)
+      return try await performModelRead(data, requestID: requestID, request: request)
     }
-    let response: Data
-    if let timeout = operation.workbenchReadResponseTimeout,
-      let timedTransport = transport as? any IPCReadDeadlineTransport
-    {
-      response = try await timedTransport.perform(data, readResponseTimeout: timeout)
-    } else {
-      response = try await perform(data)
-    }
+    let response = try await perform(data, request: request)
     return try BridgeServiceIPCCodec.decodeResponse(
       Response.self,
       data: response,
@@ -89,7 +92,15 @@ public actor BridgeServiceClient {
     )
   }
 
-  func perform(_ data: Data) async throws -> Data {
-    try await transport.perform(data)
+  func perform(_ data: Data, request: IPCClientRequestMetadata) async throws -> Data {
+    if let transport = transport as? any IPCTypedRequestTransport {
+      return try await transport.perform(data, request: request)
+    }
+    if let timeout = request.operation.workbenchReadResponseTimeout,
+      let transport = transport as? any IPCReadDeadlineTransport
+    {
+      return try await transport.perform(data, readResponseTimeout: timeout)
+    }
+    return try await transport.perform(data)
   }
 }

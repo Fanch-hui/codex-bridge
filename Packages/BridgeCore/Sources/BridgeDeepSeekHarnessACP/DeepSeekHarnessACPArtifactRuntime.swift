@@ -145,8 +145,10 @@ enum DeepSeekHarnessACPArtifactRuntime {
       let executableName = "node.exe"
     #else
       var candidates = [
+        "/opt/homebrew/opt/node@24/bin/node",
         "/opt/homebrew/opt/node@22/bin/node",
         "/opt/homebrew/bin/node",
+        "/usr/local/opt/node@24/bin/node",
         "/usr/local/opt/node@22/bin/node",
         "/usr/local/bin/node",
         "/usr/bin/node",

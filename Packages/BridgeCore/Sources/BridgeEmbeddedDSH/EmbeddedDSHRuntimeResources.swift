@@ -3,11 +3,15 @@ import BridgeSecurity
 import Crypto
 import Foundation
 
+#if canImport(Darwin)
+  import Darwin
+#endif
+
 package struct EmbeddedDSHRuntimeResources: Sendable {
   package let root: URL
   package let node: SecureFileArtifactSnapshot
   package let entry: SecureFileArtifactSnapshot
-  private let validator: ResourceValidator
+  private let providerFiles: [String: Manifest.File]
 
   package static func load(root: URL) throws -> Self {
     let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
@@ -44,13 +48,20 @@ package struct EmbeddedDSHRuntimeResources: Sendable {
     guard let node = snapshots[validator.key(manifest.node)],
       let entry = snapshots[validator.key(manifest.entry)]
     else { throw EmbeddedDSHRuntimeError.invalidManifest }
-    return Self(root: canonicalRoot, node: node, entry: entry, validator: validator)
+    // Only provider entrypoints are opened separately after full validation. Do not retain
+    // the entire runtime manifest and its lookup tables in the process-wide cache.
+    let providerFiles = validator.files.filter { $0.key.hasPrefix("provider/") }
+    return Self(root: canonicalRoot, node: node, entry: entry, providerFiles: providerFiles)
   }
 
-  package func snapshotFile(
+  package func snapshotProviderFile(
     relativePath: String, requiresExecutable: Bool = false
   ) throws -> SecureFileArtifactSnapshot {
-    try validator.snapshotFile(relativePath, requiresExecutable: requiresExecutable)
+    guard let file = providerFiles[ResourceValidator.pathKey(relativePath)],
+      let snapshot = try ResourceValidator.validateFile(
+        file, root: root, requiresExecutable: requiresExecutable)
+    else { throw EmbeddedDSHRuntimeError.invalidManifest }
+    return snapshot
   }
 
   package func validateEntrypoints() throws {
@@ -131,17 +142,27 @@ private struct ResourceValidator: Sendable {
 
   func key(_ path: String) -> String { Self.pathKey(path) }
 
-  func snapshotFile(_ path: String, requiresExecutable: Bool) throws -> SecureFileArtifactSnapshot {
-    guard Self.validPath(path), let file = files[key(path)],
-      let snapshot = try validateFile(file, requiresExecutable: requiresExecutable)
-    else { throw EmbeddedDSHRuntimeError.invalidManifest }
-    return snapshot
-  }
-
   func validate() throws -> [String: SecureFileArtifactSnapshot] {
-    let sizes = try validateDirectoryContents()
+    let allFiles = manifest.files
+    let nodeKey = key(manifest.node)
+    let entryKey = key(manifest.entry)
+    #if canImport(Darwin)
+      // Foundation may preserve the system's /var and /tmp aliases. Anchor the
+      // checks at the runtime root, then disallow all symlinks below that root.
+      guard let resolved = realpath(root.path, nil) else {
+        throw EmbeddedDSHRuntimeError.resourcesUnavailable
+      }
+      defer { free(resolved) }
+      let directory = open(resolved, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW_ANY)
+      guard directory >= 0 else { throw EmbeddedDSHRuntimeError.resourcesUnavailable }
+      defer { _ = Darwin.close(directory) }
+      let sizes = try readListing { observe in
+        try EmbeddedDSHDarwinDirectory.walk(root: resolved, observe: observe)
+      }
+    #else
+      let sizes = try readListing(walk: walkDirectory)
+    #endif
     for link in links.values { try validateLink(link) }
-    let allFiles = Array(files.values)
     let workers = min(8, max(1, ProcessInfo.processInfo.activeProcessorCount), allFiles.count)
     let results = ValidationResults()
     DispatchQueue.concurrentPerform(iterations: workers) { worker in
@@ -149,14 +170,31 @@ private struct ResourceValidator: Sendable {
         var entrypoints: [String: SecureFileArtifactSnapshot] = [:]
         let start = allFiles.count * worker / workers
         let end = allFiles.count * (worker + 1) / workers
+        #if canImport(Darwin)
+          var buffer = [UInt8]()
+        #endif
         for index in start..<end {
           let file = allFiles[index]
-          let executable = key(file.path) == key(manifest.node)
-          let snapshot = try validateFile(
-            file, requiresExecutable: executable, listedSize: sizes[key(file.path)])
-          if executable || key(file.path) == key(manifest.entry) {
+          let path = key(file.path)
+          let executable = path == nodeKey
+          #if canImport(Darwin)
+            if !executable, path != entryKey {
+              guard let size = sizes[path] else { throw EmbeddedDSHRuntimeError.invalidManifest }
+              do {
+                try SecureFileArtifactSnapshot.verifyUnlinkedArtifact(
+                  relativePath: file.path, in: directory, expectedSize: size,
+                  expectedDigest: file.sha256, buffer: &buffer)
+              } catch {
+                throw EmbeddedDSHRuntimeError.resourceChanged(file.path)
+              }
+              continue
+            }
+          #endif
+          let snapshot = try Self.validateFile(
+            file, root: root, requiresExecutable: executable, listedSize: sizes[path])
+          if executable || path == entryKey {
             guard let snapshot else { throw EmbeddedDSHRuntimeError.invalidManifest }
-            entrypoints[key(file.path)] = snapshot
+            entrypoints[path] = snapshot
           }
         }
         results.append(entrypoints)
@@ -167,43 +205,70 @@ private struct ResourceValidator: Sendable {
     return try results.value()
   }
 
-  /// Returns the size of every listed regular file. The enumeration does not descend into
-  /// symbolic links, so each returned file sits under real directories inside the root.
-  private func validateDirectoryContents() throws -> [String: UInt64] {
-    guard let enumerator = FileManager.default.enumerator(atPath: root.path) else {
-      throw EmbeddedDSHRuntimeError.resourcesUnavailable
-    }
+  /// Every regular file and symbolic link must appear exactly once in the manifest.
+  private func readListing(
+    walk: (_ observe: (String, EmbeddedDSHDirectoryMember) throws -> Void) throws -> Void
+  ) throws -> [String: UInt64] {
     var sizes: [String: UInt64] = [:]
     sizes.reserveCapacity(files.count)
-    var seenFiles = Set<String>()
     var seenLinks = Set<String>()
-    while let path = enumerator.nextObject() as? String {
-      let normalized = path.replacingOccurrences(of: "\\", with: "/")
-      if normalized == "runtime.json" { continue }
-      guard Self.validPath(normalized) else { throw EmbeddedDSHRuntimeError.invalidManifest }
-      let url = root.appendingPathComponent(normalized)
-      let metadata: FileSystemEntryMetadata
-      do { metadata = try FileSystemEntryMetadata(at: url) } catch {
-        throw EmbeddedDSHRuntimeError.resourceChanged(normalized)
-      }
-      if metadata.isSymbolicLink {
-        guard links[key(normalized)] != nil, seenLinks.insert(key(normalized)).inserted else {
-          throw EmbeddedDSHRuntimeError.resourceChanged(normalized)
+    try walk { path, member in
+      if path == "runtime.json" { return }
+      let lookup = key(path)
+      switch member {
+      case .directory:
+        guard Self.validPath(path) else { throw EmbeddedDSHRuntimeError.invalidManifest }
+      case .symbolicLink:
+        guard links[lookup] != nil, seenLinks.insert(lookup).inserted else {
+          try rejectUnlistedPath(path)
         }
-      } else if metadata.isRegularFile {
-        guard files[key(normalized)] != nil, seenFiles.insert(key(normalized)).inserted,
-          let size = metadata.fileSize.flatMap(UInt64.init(exactly:))
-        else { throw EmbeddedDSHRuntimeError.resourceChanged(normalized) }
-        sizes[key(normalized)] = size
-      } else if !metadata.isDirectory {
-        throw EmbeddedDSHRuntimeError.resourceChanged(normalized)
+      case .file(let size):
+        guard files[lookup] != nil, sizes[lookup] == nil else { try rejectUnlistedPath(path) }
+        sizes[lookup] = size
       }
     }
-    guard seenFiles.count == files.count, seenLinks.count == links.count else {
+    guard sizes.count == files.count, seenLinks.count == links.count else {
       throw EmbeddedDSHRuntimeError.invalidManifest
     }
     return sizes
   }
+
+  private func rejectUnlistedPath(_ path: String) throws -> Never {
+    guard Self.validPath(path) else { throw EmbeddedDSHRuntimeError.invalidManifest }
+    throw EmbeddedDSHRuntimeError.resourceChanged(path)
+  }
+
+  #if !canImport(Darwin)
+    private func walkDirectory(
+      observe: (String, EmbeddedDSHDirectoryMember) throws -> Void
+    ) throws {
+      guard let enumerator = FileManager.default.enumerator(atPath: root.path) else {
+        throw EmbeddedDSHRuntimeError.resourcesUnavailable
+      }
+      while let path = enumerator.nextObject() as? String {
+        let normalized = path.replacingOccurrences(of: "\\", with: "/")
+        if normalized == "runtime.json" { continue }
+        guard Self.validPath(normalized) else { throw EmbeddedDSHRuntimeError.invalidManifest }
+        let metadata: FileSystemEntryMetadata
+        do {
+          metadata = try FileSystemEntryMetadata(at: root.appendingPathComponent(normalized))
+        } catch {
+          throw EmbeddedDSHRuntimeError.resourceChanged(normalized)
+        }
+        if metadata.isSymbolicLink {
+          try observe(normalized, .symbolicLink)
+        } else if metadata.isRegularFile,
+          let size = metadata.fileSize.flatMap(UInt64.init(exactly:))
+        {
+          try observe(normalized, .file(size))
+        } else if metadata.isDirectory {
+          try observe(normalized, .directory)
+        } else {
+          throw EmbeddedDSHRuntimeError.resourceChanged(normalized)
+        }
+      }
+    }
+  #endif
 
   private func validateLink(_ link: Manifest.Link) throws {
     let url = root.appendingPathComponent(link.path)
@@ -222,8 +287,8 @@ private struct ResourceValidator: Sendable {
 
   /// `listedSize` comes from the directory pass, which already proved the entry is a regular
   /// file inside the root; without it the path is resolved and checked here.
-  private func validateFile(
-    _ file: Manifest.File, requiresExecutable: Bool, listedSize: UInt64? = nil
+  static func validateFile(
+    _ file: Manifest.File, root: URL, requiresExecutable: Bool, listedSize: UInt64? = nil
   ) throws -> SecureFileArtifactSnapshot? {
     let url = root.appendingPathComponent(file.path)
     let resolved = listedSize == nil ? url.resolvingSymlinksInPath().standardizedFileURL : url
@@ -266,12 +331,20 @@ private struct ResourceValidator: Sendable {
   }
 
   private static func validPath(_ path: String) -> Bool {
-    !path.isEmpty && path.utf8.count <= 16 * 1_024 && !path.contains("\\")
-      && path.rangeOfCharacter(from: .controlCharacters) == nil
-      && AgentPathSemantics.relativeComponents(path) != nil
+    guard !path.isEmpty, path.utf8.count <= 16 * 1_024,
+      path.rangeOfCharacter(from: .controlCharacters) == nil
+    else { return false }
+    #if os(Windows)
+      return !path.contains("\\") && AgentPathSemantics.relativeComponents(path) != nil
+    #else
+      return !path.utf8.contains(92)
+        && path.utf8.split(separator: 47, omittingEmptySubsequences: false).allSatisfy { part in
+          !part.isEmpty && !part.elementsEqual([46]) && !part.elementsEqual([46, 46])
+        }
+    #endif
   }
 
-  private static func pathKey(_ path: String) -> String {
+  static func pathKey(_ path: String) -> String {
     #if os(Windows)
       path.lowercased()
     #else

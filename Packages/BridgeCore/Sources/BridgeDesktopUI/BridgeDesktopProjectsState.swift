@@ -1,4 +1,5 @@
 import BridgeIPC
+import BridgeMCP
 import BridgeServiceAppCore
 import Foundation
 
@@ -175,6 +176,11 @@ public struct BridgeDesktopProjectsState: Codable, Equatable, Sendable {
   public let skills: [BridgeDesktopSkillRow]
   public let canRegister: Bool
   public let canRemove: Bool
+  /// Activity summary of every project; empty when the service does not provide it.
+  public let progress: [BridgeProjectProgressSummary]
+  /// Progress detail and plan of `selectedProjectID`, when loaded.
+  public let progressDetail: BridgeProjectProgressDetail?
+  public let canEditPlan: Bool
 
   public init(
     header: BridgeDesktopPageHeader,
@@ -191,7 +197,10 @@ public struct BridgeDesktopProjectsState: Codable, Equatable, Sendable {
     selectedThreadConversation: [BridgeDesktopConversationEntry] = [],
     skills: [BridgeDesktopSkillRow] = [],
     canRegister: Bool = true,
-    canRemove: Bool = false
+    canRemove: Bool = false,
+    progress: [BridgeProjectProgressSummary] = [],
+    progressDetail: BridgeProjectProgressDetail? = nil,
+    canEditPlan: Bool = false
   ) {
     self.header = header
     self.rows = rows
@@ -208,5 +217,8 @@ public struct BridgeDesktopProjectsState: Codable, Equatable, Sendable {
     self.skills = skills
     self.canRegister = canRegister
     self.canRemove = canRemove
+    self.progress = progress
+    self.progressDetail = progressDetail
+    self.canEditPlan = canEditPlan
   }
 }

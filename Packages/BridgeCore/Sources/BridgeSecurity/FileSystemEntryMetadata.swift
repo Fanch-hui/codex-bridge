@@ -13,6 +13,7 @@ public struct FileSystemEntryMetadata: Sendable {
   public let isRegularFile: Bool
   public let isSymbolicLink: Bool
   public let fileSize: Int?
+  public let modificationDate: Date
 
   public init(at url: URL) throws {
     #if os(Windows)
@@ -32,6 +33,12 @@ public struct FileSystemEntryMetadata: Sendable {
       isRegularFile = !isDirectory && !isSymbolicLink
       fileSize = Int(
         exactly: (UInt64(attributes.nFileSizeHigh) << 32) | UInt64(attributes.nFileSizeLow))
+      let fileTime = attributes.ftLastWriteTime
+      let ticks = (UInt64(fileTime.dwHighDateTime) << 32) | UInt64(fileTime.dwLowDateTime)
+      // FILETIME counts 100 ns intervals since 1601-01-01.
+      modificationDate = Date(
+        timeIntervalSince1970: TimeInterval(ticks / 10_000_000) - 11_644_473_600
+          + TimeInterval(ticks % 10_000_000) / 10_000_000)
     #else
       // `lstat` describes the entry itself, so a symbolic link is never followed.
       var metadata = stat()
@@ -43,6 +50,10 @@ public struct FileSystemEntryMetadata: Sendable {
       isRegularFile = type == S_IFREG
       isSymbolicLink = type == S_IFLNK
       fileSize = Int(exactly: metadata.st_size)
+      let timespec = metadata.modificationTime
+      modificationDate = Date(
+        timeIntervalSince1970: TimeInterval(timespec.tv_sec)
+          + TimeInterval(timespec.tv_nsec) / 1_000_000_000)
     #endif
   }
 }

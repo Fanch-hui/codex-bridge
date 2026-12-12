@@ -5,11 +5,16 @@ import { join } from 'node:path';
 export async function readReleaseConfiguration(root) {
   const source = join(root, 'Integrations', 'MCPB');
   const readJSON = async name => JSON.parse(await readFile(join(source, name), 'utf8'));
-  const [manifest, packageMetadata, lock, configuration] = await Promise.all([
+  const [manifest, packageMetadata, lock, configuration, service] = await Promise.all([
     readJSON('manifest.json'), readJSON('package.json'), readJSON('package-lock.json'),
     readFile(join(root, 'Config', 'Base.xcconfig'), 'utf8'),
+    readFile(join(root, 'Packages/BridgeCore/Sources/BridgeServiceHost/ServiceProcessRunner.swift'), 'utf8'),
   ]);
   const version = configuration.match(/^MARKETING_VERSION\s*=\s*(\d+\.\d+\.\d+)\s*$/m)?.[1];
+  const serviceVersion = service.match(/^\s*appVersion:\s*String\s*=\s*"(\d+\.\d+\.\d+)"\s*$/m)?.[1];
+  if (!serviceVersion || serviceVersion !== version) {
+    throw new Error('The background service version must match the App release');
+  }
   if (!version || [manifest.version, packageMetadata.version, lock.version, lock.packages[''].version]
     .some(value => value !== version)) {
     throw new Error('App, MCPB manifest, package and lockfile versions must match');

@@ -111,9 +111,17 @@ button, input, select, textarea { font: inherit; }
 .nav-item:hover { background: var(--surface-hover); }
 .nav-item:active { background: var(--surface-pressed); }
 
-.nav-item.is-selected { background: var(--sidebar-selection); font-weight: 600; }
+.nav-item.is-selected {
+  background: var(--selection-surface);
+  color: var(--accent-hover);
+  box-shadow: inset 0 0 0 1px var(--selection-edge);
+  font-weight: 600;
+}
+.nav-item:active .icon { transform: scale(.91); }
+.nav-item.is-selected .icon { animation: nav-symbol-in 160ms var(--ease-spring); }
+@keyframes nav-symbol-in { from { transform: scale(.92); } to { transform: scale(1); } }
 
-.nav-item .icon { width: 16px; height: 16px; color: var(--text-secondary); transition: color var(--duration-fast) var(--ease-out); }
+.nav-item .icon { width: 16px; height: 16px; color: var(--text-secondary); transition: color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out); }
 .nav-item.is-selected .icon { color: var(--accent); }
 
 .nav-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -133,6 +141,10 @@ button, input, select, textarea { font: inherit; }
 
 .workspace-navigator { flex: 1 1 auto; min-height: 0; margin: 12px 0 6px; padding-inline: var(--sidebar-inset); overflow-y: auto; overscroll-behavior: contain; }
 .navigation-secondary { margin-top: auto; padding-block: 8px; }
+.workspace-navigator:not([hidden]) { padding-top: 12px; border-top: 1px solid var(--separator); }
+.sidebar .new-conversation-button:not(:disabled):hover { box-shadow: var(--shadow-card); }
+.sidebar .new-conversation-button .icon { transition: transform var(--duration-fast) var(--ease-out); }
+.sidebar .new-conversation-button:not(:disabled):hover .icon { transform: translateY(-1px); }
 
 .sidebar-footer { position: relative; display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 8px 14px; border-top: 1px solid var(--separator); color: var(--text-secondary); font-size: var(--font-size-caption); }
 .sidebar-footer-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; flex: 0 0 auto; }

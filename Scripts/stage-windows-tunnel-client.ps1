@@ -9,24 +9,24 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$release = 'v0.0.19'
+$release = 'v0.0.23'
 if ($Architecture -eq 'ARM64') {
   $platform = @{
     Name = 'arm64'
     Machine = [UInt16]0xAA64
-    ArchiveSHA256 = 'a054bfb19d72b446cc9802a7987a17eab517502355d27b18e51814bbb0b32731'
-    TunnelClientSHA256 = '501ae14cfcc67915f29233988599eac1903946c4bf024f3e24d6669d01ecf6d0'
-    LicensesSHA256 = '4f0ad0501bf260d39369e6879661b5adf58b1d5ff01e4668605e0a32738d4445'
-    SBOMSHA256 = '2641e6fadaeea4eab18c060e50a385fedce20b4224999f707a8a88992d8fea0b'
+    ArchiveSHA256 = '29e8c117560d0ec4b81c0ae4ce99d9469a4070a6c842ce18af8f46a0c7270ba1'
+    TunnelClientSHA256 = '4c1b3091805271d84db474a2558a67bb9ea31f4eb5be5dd19b28bae02afa3eb6'
+    LicensesSHA256 = '727c4d400cfc9790f18045abc545c29fcd78502177eb4cee5dbe2da13e83aa4b'
+    SBOMSHA256 = '15461a98181c34c7b12890c2c055c8ebd75049cb047d4df878806be47bf78a3c'
   }
 } else {
   $platform = @{
     Name = 'amd64'
     Machine = [UInt16]0x8664
-    ArchiveSHA256 = '1d0ecc3a54f2a51e27a635ac155f40fbb95df58c52cdeddf6c75532cc0bbeb25'
-    TunnelClientSHA256 = '7e93a39a567c87154a0aef2091b81100d78f9093c4603412cc2b55bed3dfe5ea'
-    LicensesSHA256 = '2b1def83c55dea817579ea1a7206119356c6a97a190c31181fe7817ae60c29ec'
-    SBOMSHA256 = 'd3665e98422d1e429fade374f29b2b42127575352fc35153c2abf1091ba7568f'
+    ArchiveSHA256 = '9a6916c05318ec1eca4caeb2b1706e6f888560476633784aa93b887519bc5e36'
+    TunnelClientSHA256 = 'c1a06b0ee0f6f5c50eef66069d97a1936188420717f20f9461e39d5f127932a4'
+    LicensesSHA256 = '31ee210aadb46dda61ecb4357cb0e74ee0b57c9975a8734bd0f0b946130cdfd6'
+    SBOMSHA256 = 'da50bcec4a9a2de3bed1d74a5c70d3a60c72da71628f33efd2c167fd4ef0e094'
   }
 }
 
@@ -152,7 +152,7 @@ try {
     archiveSHA256 = $platform.ArchiveSHA256
     tunnelClientSHA256 = $platform.TunnelClientSHA256
     sourceURL = $url
-    upstreamCommit = '01d67bb4da0d8359b808b4761f8db171ab682cd7'
+    upstreamCommit = '72a71696e39463b60e1b9a9eb87fe98d75c3aec1'
     attributionSHA256 = $attributionHashes
   }
   $utf8NoBom = [Text.UTF8Encoding]::new($false)

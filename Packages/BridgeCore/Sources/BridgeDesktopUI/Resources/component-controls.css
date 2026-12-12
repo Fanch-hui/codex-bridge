@@ -221,16 +221,16 @@
 .message-composer { min-width: 0; }
 .message-composer [hidden] { display: none; }
 .message-composer-surface {
-  padding: 10px 12px 9px;
-  border: 1px solid var(--separator-strong);
-  border-radius: var(--radius-lg);
+  padding: 12px 12px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 18px;
   background: var(--surface);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--composer-shadow);
   transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
 }
 .message-composer-surface:focus-within {
   border-color: color-mix(in srgb, var(--accent) 52%, var(--separator-strong));
-  box-shadow: var(--shadow-card), 0 0 0 3px var(--focus-ring-soft);
+  box-shadow: var(--composer-shadow), 0 0 0 3px var(--focus-ring-soft);
 }
 .message-composer-input-row { display: flex; align-items: stretch; }
 .message-composer-input { flex: 1 1 0; min-width: 0; }
@@ -243,7 +243,9 @@
   background: transparent;
   box-shadow: none;
   resize: none;
-  line-height: 1.5;
+  caret-color: var(--accent);
+  font-size: var(--font-size-subhead);
+  line-height: 1.55;
 }
 .message-composer .message-composer-surface .field.message-composer-input textarea:hover:not(:disabled) {
   background: transparent;
@@ -286,7 +288,13 @@
 .message-composer-tools .button.message-composer-icon:not(.primary):not(.danger) { width: 28px; padding: 0; }
 .button.message-composer-send { flex: 0 0 32px; width: 32px; min-height: 32px; padding: 0; border-radius: 50%; line-height: 1; }
 .button.message-composer-send:active:not(:disabled) { transform: scale(.93); }
-.button.message-composer-send .composer-send-icon { width: 16px; height: 16px; }
+.button.message-composer-send .composer-send-icon {
+  width: 16px; height: 16px;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+@media (hover: hover) {
+  .button.message-composer-send.primary:hover:not(:disabled):not([aria-busy="true"]) .composer-send-icon { transform: translateY(-1px); }
+}
 .button.message-composer-send .composer-send-icon svg { stroke-width: 2.2; }
 .message-composer-recovery { display: flex; gap: 8px; margin: 8px 4px 0; }
 .message-composer-hint { margin: 8px 4px 0; }

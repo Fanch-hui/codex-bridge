@@ -51,17 +51,30 @@
   function selectOptions(control, choices, preserveMissing) {
     var value = control.value;
     var options = preserveMissing === false ? S.safeArray(choices) : S.choices(value, choices);
-    var signature = JSON.stringify(options);
-    if (control.__choiceSignature === signature) return;
-    control.__choiceSignature = signature;
-    S.clear(control);
-    options.forEach(function (choice) {
-      var option = S.node("option", null, choice.title);
-      option.value = choice.id;
-      option.disabled = choice.enabled === false;
-      option.title = choice.detail || "";
-      control.appendChild(option);
+    // The native picker can remain open while another provider finishes loading.
+    // Retain its options and patch only rows whose displayed fields actually changed.
+    var rows = control.__choiceRows;
+    if (!rows) {
+      rows = control.__choiceRows = Array.from(control.children).map(function (node) {
+        return { node: node, id: node.value, title: node.textContent, disabled: node.disabled, detail: node.title };
+      });
+    }
+    var changed = rows.length !== options.length;
+    while (rows.length > options.length) rows.pop().node.remove();
+    options.forEach(function (choice, index) {
+      var old = rows[index], disabled = choice.enabled === false, detail = choice.detail || "";
+      if (old && old.id === choice.id && old.title === choice.title
+          && old.disabled === disabled && old.detail === detail) return;
+      var node = old ? old.node : S.node("option");
+      if (!old || old.id !== choice.id) node.value = choice.id;
+      if (!old || old.title !== choice.title) node.textContent = choice.title == null ? "" : choice.title;
+      if (!old || old.disabled !== disabled) node.disabled = disabled;
+      if (!old || old.detail !== detail) node.title = detail;
+      if (!old) control.appendChild(node);
+      rows[index] = { node: node, id: choice.id, title: choice.title, disabled: disabled, detail: detail };
+      changed = true;
     });
+    if (!changed) return;
     control.value = value;
   }
 

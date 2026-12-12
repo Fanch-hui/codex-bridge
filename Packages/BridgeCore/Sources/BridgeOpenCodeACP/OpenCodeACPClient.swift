@@ -107,12 +107,14 @@ public actor OpenCodeACPClient {
   var initializationTask: Task<OpenCodeACPInitialization, any Error>?
   var activeSessionID: String?
   var sessionOperationInFlight = false
+  var publishesEvents: Bool
 
   public init(
     transport: any OpenCodeACPTransport,
     clientInfo: OpenCodeACPClientInfo,
     requestTimeout: Duration = .seconds(30),
-    eventBufferLimit: Int = 256
+    eventBufferLimit: Int = 256,
+    publishesEvents: Bool = true
   ) {
     let pair = AsyncStream.makeStream(
       of: OpenCodeACPClientEventEnvelope.self,
@@ -120,6 +122,7 @@ public actor OpenCodeACPClient {
     )
     self.transport = transport
     self.clientInfo = clientInfo
+    self.publishesEvents = publishesEvents
     events = pair.stream
     eventContinuation = pair.continuation
     let delivery = AgentEventStreamDelivery(pair.continuation)
@@ -135,6 +138,11 @@ public actor OpenCodeACPClient {
 
   public var eventSequence: Int64 {
     nextEventSequence
+  }
+
+  func beginEventDelivery() -> Int64 {
+    publishesEvents = true
+    return nextEventSequence
   }
 
   public func start() {

@@ -39,6 +39,7 @@ package actor ServiceProviderGateway {
   var anthropicPassthroughBaseURL = URL(string: "https://api.anthropic.com")!
   var codexUpstreamEndpoints = CodexUpstreamEndpoints.official
   var codexOfficialModels = CodexOfficialModelCache()
+  let codexCatalogRequests = CodexOfficialCatalogRequests()
 
   package func attach(
     mode: any ServiceApplicationModeControlling, applications: ServiceExternalApplications,

@@ -19,7 +19,8 @@ struct PiRuntimeProfile: Sendable {
     request: AgentExecutionRequest?,
     configuration: PiRPCProviderConfiguration,
     nativePermissionRules: [AgentNativePermissionRuleSnapshot] = [],
-    mcpServers: [AgentMCPServerConfiguration] = []
+    mcpServers: [AgentMCPServerConfiguration] = [],
+    detectedVersion: String? = nil
   ) throws -> PiRuntimeProfile {
     guard installation.providerID == .pi else {
       throw AgentRuntimeError.providerUnavailable(installation.providerID)
@@ -60,12 +61,22 @@ struct PiRuntimeProfile: Sendable {
     }
     let sessionID: String?
     let continuation: PiSessionContinuation?
-    var argv =
-      invocation.executableArgv + [
-        "--mode", "rpc", "--no-extensions",
-        "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve",
-        "--offline", "-e", resource.entryPath, "--tools", tools.joined(separator: ","),
-      ]
+    let resolvedVersion = detectedVersion ?? invocation.packageVersion ?? installation.version
+    let supportsBuiltinExtensions = PiVersionProbe.isAtLeast(
+      resolvedVersion, major: 0, minor: 99, patch: 0)
+    let supportsToolWildcards = PiVersionProbe.isAtLeast(
+      resolvedVersion, major: 1, minor: 0, patch: 4)
+    let cliTools =
+      (supportsToolWildcards && !activeMCPServers.isEmpty)
+      ? tools + ["bridge_mcp_*"] : tools
+    var argv = invocation.executableArgv + ["--mode", "rpc", "--no-extensions"]
+    if supportsBuiltinExtensions {
+      argv += ["-e", "builtin:llama.cpp"]
+    }
+    argv += [
+      "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve",
+      "--offline", "-e", resource.entryPath, "--tools", cliTools.joined(separator: ","),
+    ]
     if let request, let store {
       argv += ["--session-dir", store.sessionsDirectory]
       if let previousID = request.requestedSessionID {
@@ -108,6 +119,7 @@ struct PiRuntimeProfile: Sendable {
       "mcpServers": .array(try PiMCPServerContext.values(activeMCPServers)),
     ]
     if writeGate { contextFields["writeGate"] = .bool(true) }
+    if supportsBuiltinExtensions { contextFields["builtinLlamaCpp"] = .bool(true) }
     environment["CODEX_BRIDGE_PI_CONTEXT"] = try PiJSONValue.object(contextFields).text()
     let selectedSkillStage = try PiSelectedSkillStage.create(
       skills: request?.selectedSkills ?? [], runtimeRoot: root, nonce: nonce)

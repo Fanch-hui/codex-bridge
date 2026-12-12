@@ -8,22 +8,24 @@ Codex Bridge is a self-hosted desktop app and background service that connects C
 
 macOS, Windows, and Linux share the Swift core and desktop UI. Project directory authorizations, configuration, and task history are stored locally. Requests are sent to the services you choose when using ChatGPT or a model API.
 
-The current release is [v3.4.1](./docs/RELEASE_NOTES_v3.4.1.md).
+Projects and agents run on the Bridge host. To work on another computer, install Bridge there, register the project and connect your chat client. Bridge does not support SSH workspaces or starting a remote agent over SSH.
+
+The current release is [v3.5.0](./docs/RELEASE_NOTES_v3.5.0.md).
 
 ## Download and install
 
 Get the latest version from [GitHub Releases](https://github.com/Fanch-hui/codex-bridge/releases/latest).
 
-| Platform | v3.4.1 package | Installation |
+| Platform | v3.5.0 package | Installation |
 | --- | --- | --- |
-| macOS 14+, Apple Silicon | `CodexBridge-3.4.1-macos-arm64.dmg` | Open the DMG and drag the app to Applications |
-| macOS 14+, Intel | `CodexBridge-3.4.1-macos-x86_64.dmg` | Open the DMG and drag the app to Applications |
-| Windows x64 | `CodexBridge-Windows-x64-3.4.1-Setup.exe` | Run the installer and choose an installation folder |
-| Windows ARM64 | `CodexBridge-Windows-arm64-3.4.1-Setup.exe` | Run the installer and choose an installation folder |
+| macOS 14+, Apple Silicon | `CodexBridge-3.5.0-macos-arm64.dmg` | Open the DMG and drag the app to Applications |
+| macOS 14+, Intel | `CodexBridge-3.5.0-macos-x86_64.dmg` | Open the DMG and drag the app to Applications |
+| Windows x64 | `CodexBridge-Windows-x64-3.5.0-Setup.exe` | Run the installer and choose an installation folder |
+| Windows ARM64 | `CodexBridge-Windows-arm64-3.5.0-Setup.exe` | Run the installer and choose an installation folder |
 | Windows x64 / ARM64, portable | `codex-bridge-windows-x64.zip` / `codex-bridge-windows-arm64.zip` | Extract the complete archive and run `codex-bridge-windows-app.exe` |
-| Ubuntu 24.04 LTS x64 | `CodexBridge-Linux-x64-3.4.1.deb` | Install with APT; see the [Linux guide](./docs/LINUX.md) |
-| Ubuntu 24.04 LTS ARM64 | `CodexBridge-Linux-arm64-3.4.1.deb` | Install with APT; see the [Linux guide](./docs/LINUX.md) |
-| Ubuntu 24.04 LTS x64 / ARM64, portable | `codex-bridge-linux-x64-3.4.1.tar.gz` / `codex-bridge-linux-arm64-3.4.1.tar.gz` | Extract the complete archive and run `./codex-bridge` |
+| Ubuntu 24.04 LTS x64 | `CodexBridge-Linux-x64-3.5.0.deb` | Install with APT; see the [Linux guide](./docs/LINUX.md) |
+| Ubuntu 24.04 LTS ARM64 | `CodexBridge-Linux-arm64-3.5.0.deb` | Install with APT; see the [Linux guide](./docs/LINUX.md) |
+| Ubuntu 24.04 LTS x64 / ARM64, portable | `codex-bridge-linux-x64-3.5.0.tar.gz` / `codex-bridge-linux-arm64-3.5.0.tar.gz` | Extract the complete archive and run `./codex-bridge` |
 
 The macOS package is ad-hoc signed and is not Apple-notarized. If macOS blocks the app, allow it in System Settings → Privacy & Security. Windows requires WebView2 Runtime; the app reports a missing runtime.
 
@@ -131,6 +133,7 @@ After [connecting the ChatGPT plugin](./docs/CHATGPT_DEVELOPER_MODE.md), enable 
 ## Capabilities
 
 - **Workbench:** built-in conversations (including community provider models), split views for built-in and external agent sessions, context window and auto-compaction management, skills and plugins, files/changes inspector, and external subagent delegation with isolated workspace three-way merge.
+- **Projects** shows progress across all projects. Open a project’s Progress tab to manage goals and plans, link tasks and conversations, and review recent changes.
 - **Web Workbench:** web-client task conversations, continuations and approvals, built-in ChatGPT / Gemini browser, history search, failed-task retries, cross-agent handoff, and bringing tasks into the Workbench.
 - **Codex:** Thread/Turn, streaming output, approvals, structured questions, steer, and interrupt; macOS recognizes both current and legacy bundled CLI layouts.
 - **Claude Code:** official CLI and Agent SDK integration, model and reasoning selection, native hooks enforcement, tool approvals, and session continuation.

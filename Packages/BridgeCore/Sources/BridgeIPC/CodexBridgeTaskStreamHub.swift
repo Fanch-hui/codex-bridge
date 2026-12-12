@@ -11,43 +11,60 @@ public final class CodexBridgeTaskStreamHub: @unchecked Sendable {
 
   public init() {}
 
+  deinit { clear() }
+
   public func register(taskID: String) -> AsyncStream<IPCTaskConversationPush> {
     registerWithToken(taskID: taskID).stream
   }
 
   public func registerWithToken(taskID: String) -> Registration {
-    lock.lock()
-    defer { lock.unlock() }
-    var continuation: AsyncStream<IPCTaskConversationPush>.Continuation!
-    let stream = AsyncStream<IPCTaskConversationPush>(
-      bufferingPolicy: .bufferingNewest(128)
-    ) { continuation = $0 }
     let token = UUID()
-    streams[taskID, default: [:]][token] = continuation
+    let (stream, continuation) = AsyncStream<IPCTaskConversationPush>.makeStream(
+      bufferingPolicy: .bufferingNewest(128))
+    continuation.onTermination = { [weak self] _ in
+      _ = self?.remove(taskID: taskID, token: token)
+    }
+    lock.withLock { streams[taskID, default: [:]][token] = continuation }
     return Registration(token: token, stream: stream)
   }
 
   public func unregister(taskID: String, token: UUID) {
-    lock.lock()
-    streams[taskID]?[token] = nil
-    if streams[taskID]?.isEmpty == true { streams[taskID] = nil }
-    lock.unlock()
+    remove(taskID: taskID, token: token)?.finish()
+  }
+
+  private func remove(
+    taskID: String, token: UUID
+  ) -> AsyncStream<IPCTaskConversationPush>.Continuation? {
+    lock.withLock {
+      let continuation = streams[taskID]?.removeValue(forKey: token)
+      if streams[taskID]?.isEmpty == true { streams[taskID] = nil }
+      return continuation
+    }
   }
 
   public func unregisterAll(taskID: String) {
-    lock.lock()
-    streams[taskID] = nil
-    lock.unlock()
+    let removed = lock.withLock { streams.removeValue(forKey: taskID) }
+    for continuation in removed?.values ?? [:].values {
+      continuation.finish()
+    }
   }
 
   public func clear() {
-    lock.lock()
-    streams.removeAll(keepingCapacity: false)
-    lock.unlock()
+    let removed = lock.withLock {
+      let active = streams
+      streams.removeAll(keepingCapacity: false)
+      return active
+    }
+    for task in removed.values {
+      for continuation in task.values {
+        continuation.finish()
+      }
+    }
   }
 
   public func push(_ payload: Data) {
     guard
+      lock.withLock({ !streams.isEmpty }),
       let push = try? JSONDecoder().decode(IPCTaskConversationPush.self, from: payload)
     else {
       return
@@ -56,12 +73,7 @@ public final class CodexBridgeTaskStreamHub: @unchecked Sendable {
     let active = Array(streams[push.taskID]?.values ?? [:].values)
     lock.unlock()
     for continuation in active {
-      switch continuation.yield(push) {
-      case .enqueued, .dropped, .terminated:
-        continue
-      @unknown default:
-        continue
-      }
+      continuation.yield(push)
     }
   }
 }

@@ -9,6 +9,9 @@ import { pathToFileURL } from "node:url";
 const dshVersion = "0.2.2-rc.5";
 const dshCommit = "9c2670d3bce5275e0d1610272958121af87787bb";
 const bundledPlugins = [
+  { name: "dsh-plugin-chatgpt-siwc", version: "0.9.11", files: [
+    "lib/index.js", "lib/auth/index.js", "LICENSE"
+  ] },
   { name: "dsh-zcode", version: "0.2.1", files: [
     "lib/index.js", "lib/proxy/upstream.cjs", "vendor/zcode-api/LICENSE", "LICENSE", "THIRD_PARTY_NOTICES.md"
   ] },
@@ -109,6 +112,7 @@ export async function verifyEmbeddedDSH(rootArgument, platform, architecture, { 
   for (const component of ["node_modules/@deepseek-ai/dsh/package.json",
     "node_modules/@deepseek-ai/dsh/LICENSE", "node_modules/pnpm/bin/pnpm.cjs",
     "node_modules/pnpm/LICENSE", "licenses/node/LICENSE", "licenses/pnpm/LICENSE", "licenses/ORCHESTRATOR-LICENSE",
+    "licenses/SIWC-LICENSE",
     ...bundledPlugins.flatMap(plugin => ["package.json", ...plugin.files].map(file => `node_modules/${plugin.name}/${file}`))]) {
     if (expected.get(component) !== "file") throw new Error(`Embedded DSH component is missing: ${component}`);
   }

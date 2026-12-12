@@ -189,14 +189,40 @@ extension ExecutionSession {
       error["message"]?.stringValue.map {
         OutboundContentSecurity.redacted($0, maximumUTF8Bytes: 8 * 1_024)
       } ?? ""
-    let info =
-      error["codex_error_info"]?.stringValue.map {
+    let details =
+      error["additionalDetails"]?.stringValue.map {
         OutboundContentSecurity.redacted($0, maximumUTF8Bytes: 4 * 1_024)
       } ?? ""
-    if !message.isEmpty {
-      return info.isEmpty ? "\(base) \(message)" : "\(base) \(message) (\(info))"
+    let rawInfo = formattedCodexErrorInfo(error["codexErrorInfo"] ?? error["codex_error_info"])
+    let info =
+      rawInfo.map {
+        OutboundContentSecurity.redacted($0, maximumUTF8Bytes: 4 * 1_024)
+      } ?? ""
+    var combined = message
+    if !details.isEmpty && !combined.contains(details) {
+      combined = combined.isEmpty ? details : "\(combined) \(details)"
+    }
+    if !combined.isEmpty {
+      return info.isEmpty ? "\(base) \(combined)" : "\(base) \(combined) (\(info))"
     }
     return info.isEmpty ? base : "\(base) (\(info))"
+  }
+
+  private static func formattedCodexErrorInfo(_ value: JSONValue?) -> String? {
+    guard let value else { return nil }
+    if let string = value.stringValue, !string.isEmpty { return string }
+    guard let object = value.objectValue,
+      let (variant, payload) = object.sorted(by: { $0.key < $1.key }).first,
+      !variant.isEmpty
+    else { return nil }
+    guard let fields = payload.objectValue else { return variant }
+    if let status = fields["httpStatusCode"]?.integerValue {
+      return "\(variant): HTTP \(status)"
+    }
+    if let turnKind = fields["turnKind"]?.stringValue, !turnKind.isEmpty {
+      return "\(variant): \(turnKind)"
+    }
+    return variant
   }
 
   static func finalMessage(_ turn: CodexTurn) -> String {

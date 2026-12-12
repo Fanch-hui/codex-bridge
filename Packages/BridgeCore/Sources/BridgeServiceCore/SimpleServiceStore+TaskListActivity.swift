@@ -54,29 +54,25 @@ extension SimpleServiceStore {
     guard !taskIDs.isEmpty else {
       return ServiceTaskListActivity(events: [:], messages: [:], messagesAvailable: true)
     }
-    let placeholders = Array(repeating: "?", count: taskIDs.count).joined(separator: ",")
-    let arguments = StatementArguments(taskIDs.map(\.rawValue))
+    let ids = Set(taskIDs)
     do {
       return try database.read { db in
-        let events = try Row.fetchAll(
-          db,
+        let events = try Self.recentActivity(
+          for: ids, in: db,
           sql: """
-            SELECT * FROM (
-              SELECT *, ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY event_id DESC) AS rank
-              FROM bridge_service_task_events WHERE task_id IN (\(placeholders))
-            ) WHERE rank <= 6 ORDER BY event_id ASC
-            """,
-          arguments: arguments
-        ).map(Self.decodeEvent)
-        let messages = Self.fetchRecentAgentMessages(
-          for: taskIDs,
-          in: db
-        )
+            SELECT * FROM bridge_service_task_events
+            WHERE task_id = ? ORDER BY event_id DESC LIMIT 6
+            """, decode: Self.decodeEvent)
+        // Older stores can still supply events when the optional message history is unavailable.
+        let messages = try? Self.recentActivity(
+          for: ids, in: db,
+          sql: """
+            SELECT * FROM bridge_service_task_messages
+            WHERE task_id = ? AND role = 'agent'
+            ORDER BY updated_at DESC, message_id DESC LIMIT 8
+            """, decode: Self.decodeTaskMessage)
         return ServiceTaskListActivity(
-          events: Dictionary(grouping: events, by: \.taskID),
-          messages: Dictionary(grouping: messages ?? [], by: \.taskID),
-          messagesAvailable: messages != nil
-        )
+          events: events, messages: messages ?? [:], messagesAvailable: messages != nil)
       }
     } catch let error as ServiceStoreError {
       throw error
@@ -85,41 +81,20 @@ extension SimpleServiceStore {
     }
   }
 
-  private static func fetchRecentAgentMessages(
-    for taskIDs: [TaskID],
-    in database: Database
-  ) -> [ServiceTaskMessageRecord]? {
-    let chunkSize = 100
-    var rows: [Row] = []
-    for offset in stride(from: 0, to: taskIDs.count, by: chunkSize) {
-      let end = min(offset + chunkSize, taskIDs.count)
-      let chunk = Array(taskIDs[offset..<end])
-      let query = chunk.map { _ in
-        """
-        SELECT * FROM (
-          SELECT * FROM bridge_service_task_messages
-          WHERE task_id = ? AND role = 'agent'
-          ORDER BY updated_at DESC, message_id DESC
-          LIMIT 8
-        )
-        """
-      }.joined(separator: " UNION ALL ")
-      guard
-        let chunkRows = try? Row.fetchAll(
-          database,
-          sql: "SELECT * FROM (\(query)) ORDER BY updated_at ASC, message_id ASC",
-          arguments: StatementArguments(chunk.map(\.rawValue))
-        )
-      else {
-        return nil
+  // Each index seek stops at the per-task limit, even when the task has a long history.
+  private static func recentActivity<Value>(
+    for taskIDs: Set<TaskID>, in db: Database, sql: String, decode: (Row) throws -> Value
+  ) throws -> [TaskID: [Value]] {
+    let statement = try db.cachedStatement(sql: sql)
+    var result: [TaskID: [Value]] = [:]
+    for id in taskIDs {
+      let cursor = try Row.fetchCursor(statement, arguments: [id.rawValue])
+      var values: [Value] = []
+      while let row = try cursor.next() {
+        values.append(try decode(row))
       }
-      rows.append(contentsOf: chunkRows)
+      if !values.isEmpty { result[id] = values.reversed() }
     }
-    return try? rows.map(Self.decodeTaskMessage).sorted {
-      if $0.updatedAt != $1.updatedAt {
-        return $0.updatedAt < $1.updatedAt
-      }
-      return $0.id < $1.id
-    }
+    return result
   }
 }

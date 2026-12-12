@@ -110,12 +110,32 @@ function queueLine(line) {
   }
 }
 
+// Match the Swift provider transport's frame limit, including room for the newline.
+const MAX_WIRE_LINE = 16 << 20
+
+function checkedLine(msg) {
+  const line = JSON.stringify(msg) + "\n"
+  if (line.length * 3 <= MAX_WIRE_LINE || Buffer.byteLength(line) <= MAX_WIRE_LINE) return line
+  if (msg.method) throw new Error("The provider host request exceeds the transport limit")
+  if (msg.id == null) {
+    process.stderr.write("The provider host dropped an event that exceeded the transport limit\n")
+    return null
+  }
+  return JSON.stringify({ id: msg.id, error: { message: "The provider host reply exceeds the transport limit" } }) + "\n"
+}
+
 // send queues one message, ignoring whether it was written.
-const send = (msg) => queueLine(JSON.stringify(msg) + "\n").promise
+function send(msg) {
+  const { promise } = sendCancelable(msg)
+  return promise
+}
 
 // sendCancelable is send, with a way to give the wait up. A string is a
 // line made already (chunkLine).
-const sendCancelable = (msg) => queueLine(typeof msg === "string" ? msg : JSON.stringify(msg) + "\n")
+function sendCancelable(msg) {
+  const line = typeof msg === "string" ? msg : checkedLine(msg)
+  return line == null ? { promise: Promise.resolve(null), cancel: () => {} } : queueLine(line)
+}
 
 // chunkLine is JSON.stringify({id, event: "chunk", data}) + "\n", made by
 // joining: base64 has nothing JSON escapes, and stringify scanning every
@@ -323,22 +343,18 @@ let chosen = {}
 const hooks = [] // {spec, hooks}
 const gatewayHooks = [] // {spec, options, onRequest}
 const loaded = [] // {spec, id, error}
-const loaders = new Map() // account → options the auth loader returned
-// infos are info's answers a request is given, by account: built once, not
-// for every fetch, which asked the plugin's models hook (its vendor, once
-// its own list's time was up) before each request went. One goes with its
-// account's sign-in (forgetAccount), and all with the options the user set
-// (setProviderOptions) or a new models.dev catalog; a listing (providers)
-// puts its own in.
-const infos = new Map() // account → {gen, md, info}
-let infoGen = 0
+const accountCaches = new Map()
+let infoGen = 0 // provider options generation
 
-// forgetAccount drops what was made of the sign-in at key: its loader's
-// options and its info, which the next request makes again.
+function cacheFor(key) {
+  if (!accountCaches.has(key)) accountCaches.set(key, {})
+  return accountCaches.get(key)
+}
+
+// In-flight reads retain the old cache object, so signing in again cannot
+// restore its catalog or loader into the new account cache.
 function forgetAccount(key) {
-  loaders.delete(key)
-  infos.delete(key)
-  infoGen++
+  accountCaches.delete(key)
 }
 const sessions = new Map() // oauth sign-in in progress → its authorize result
 const inflight = new Map() // fetch id → its lifecycle and owned resources
@@ -731,11 +747,15 @@ function asked(input, init) {
 // MAGPIE_ONLY are the headers magpie tells a plugin's fetch where the agent
 // that asked works (WorkDirHeader and WorkGitHeader in internal/provider),
 // that a queue needn't be waited out (FallbackHeader), and the session and
-// subagent the agent named (SessionToPluginHeader, SubagentToPluginHeader)
-// and the effort asked of a model with variants (EffortHeader):
+// subagent metadata, the effort asked of a model with variants, and
+// caller details:
 // for the plugin to read, never for its vendor, so a plugin that sends on
 // the headers it was given sends them nowhere.
-const MAGPIE_ONLY = ["x-magpie-work-dir", "x-magpie-work-git", "x-magpie-fallback", "x-magpie-session", "x-magpie-subagent", "x-magpie-effort"]
+const MAGPIE_ONLY = [
+  "x-magpie-work-dir", "x-magpie-work-git", "x-magpie-fallback", "x-magpie-session",
+  "x-magpie-subagent", "x-magpie-parent-subagent", "x-magpie-effort",
+  "x-magpie-caller-agent", "x-magpie-caller-name", "x-magpie-caller-via",
+]
 
 function unsaid(input, init) {
   if (input instanceof Request && MAGPIE_ONLY.some((k) => input.headers.has(k))) {
@@ -2019,19 +2039,21 @@ async function info(id, key, strict, limit, quiet, signal) {
 // shared: the caller must not change it.
 async function infoOf(id, key) {
   const md = mdev()
-  const had = infos.get(key)
-  if (had && had.gen === infoGen && had.md === md) return had.info
-  const gen = infoGen
-  const p = await info(id, key)
-  // a sign-in changed while it was built: the next request builds it again
-  if (gen === infoGen) infos.set(key, { gen, md, info: p })
-  return p
+  const cache = cacheFor(key)
+  const had = cache.info
+  if (had?.gen === infoGen && had.md === md) return had.promise
+  const build = { gen: infoGen, md, promise: info(id, key) }
+  cache.info = build
+  try {
+    return await build.promise
+  } catch (error) {
+    if (cache.info === build) delete cache.info
+    throw error
+  }
 }
 
-// keepInfo keeps p, info(id, key) just built by a listing, for the
-// account's requests.
-function keepInfo(key, p, gen) {
-  if (gen === infoGen && !p.failed && !p.late) infos.set(key, { gen, md: mdev(), info: p })
+function keepInfo(cache, p, gen, md) {
+  if (gen === infoGen && !p.failed && !p.late) cache.info = { gen, md, promise: Promise.resolve(p) }
 }
 
 // shown is a plugin's string as magpie shows it: trimmed and at most n
@@ -2291,22 +2313,28 @@ async function providers({ proxies, off, provider } = {}, signal) {
   const row = async ([id, a]) => {
     const keys = accountsOf(stored, id)
     const through = (k) => proxies?.[id]?.[k ?? keys[0] ?? ""] ?? proxies?.[id]?.[""] ?? ""
-    const gen = infoGen
     if (quiet.has(id)) {
       const p = await info(id, undefined, false, listWait, true)
       return rowOf(id, a, keys, stored, p, [])
+    }
+    const gen = infoGen
+    const md = mdev()
+    function list(key) {
+      const cache = cacheFor(key ?? keys[0] ?? id)
+      return via.run(through(key), () => info(id, key, key !== undefined, listWait, false, signal))
+        .then((p) => (keepInfo(cache, p, gen, md), p))
     }
     // every account is listed side by side, each hook given listWait: a
     // second account no longer waits behind the first, where two
     // listWaits back to back took one provider past refreshDeadline twice
     // over (#4065)
     const [p, own] = await Promise.all([
-      via.run(through(), () => info(id, undefined, false, listWait, false, signal)).then((q) => (keepInfo(keys[0] ?? id, q, gen), q)),
+      list(),
       // each account's own models, as the built-ins read each account's: a
       // plan may serve fewer, or others, than the first account's. One that
       // can't be read is taken to have them all, or the ones it was last
       // told to have, as a built-in account whose fetch failed keeps its own.
-      Promise.all(keys.slice(1).map((k) => via.run(through(k), () => info(id, k, true, listWait, false, signal)).then((q) => (keepInfo(k, q, gen), q)).catch((e) => ({ failed: true, listError: e?.message ?? String(e) })))),
+      Promise.all(keys.slice(1).map((k) => list(k).catch((e) => ({ failed: true, listError: e?.message ?? String(e) })))),
     ])
     const result = rowOf(id, a, keys, stored, p, own)
     if (result.models.some((model) => !model.url && !result.api)) {
@@ -2914,7 +2942,19 @@ async function renewLocked(provider, key, a, was) {
 // the account's scope, whatever the loader keeps (its fetch) saves to it.
 async function options(provider, key) {
   await fresh(provider, key)
-  if (loaders.has(key)) return loaders.get(key)
+  const cache = cacheFor(key)
+  if (cache.loader) return cache.loader
+  const loader = loadOptions(provider, key)
+  cache.loader = loader
+  try {
+    return await loader
+  } catch (error) {
+    if (cache.loader === loader) delete cache.loader
+    throw error
+  }
+}
+
+async function loadOptions(provider, key) {
   const a = auths().get(provider)?.auth
   const stored = readAuth()[key]
   let opts = {}
@@ -2923,7 +2963,6 @@ async function options(provider, key) {
     opts = (await inScope(provider, key, () => a.loader(async () => authCopy(key), JSON.parse(JSON.stringify(p))))) ?? {}
   }
   if (!opts.apiKey && stored?.type === "api") opts = { ...opts, apiKey: stored.key }
-  loaders.set(key, opts)
   return opts
 }
 
@@ -3390,7 +3429,6 @@ const handlers = {
   setProviderOptions(p) {
     chosen = p?.options ?? {}
     // a models hook may list by them
-    infos.clear()
     infoGen++
     return null
   },

@@ -1,5 +1,6 @@
 #if os(Windows) || os(Linux)
   import BridgeDesktopUI
+  import BridgeMCP
   import Foundation
 
   struct WindowsProjectManagementDisplay: Equatable, Sendable {
@@ -11,6 +12,9 @@
     let statusText: String
     var projectItems: [BridgeDesktopProjectRow] = []
     var projectListIssue: String?
+    var progress: [BridgeProjectProgressSummary] = []
+    var progressDetail: BridgeProjectProgressDetail?
+    var canEditPlan = false
   }
 
   struct WindowsAgentManagementDisplay: Equatable, Sendable {

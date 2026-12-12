@@ -84,6 +84,7 @@ public actor JSONLineTransport {
   private let maximumLineBytes: Int
   private var readerTask: Task<Void, Never>?
   private var readContinuation: AsyncStream<Data>.Continuation?
+  private var readGate: TransportChunkGate?
   private var started = false
 
   init(
@@ -106,6 +107,7 @@ public actor JSONLineTransport {
     let dispatcher = dispatcher
     let maximumLineBytes = maximumLineBytes
     let chunkGate = TransportChunkGate(capacity: Self.maximumBufferedChunks)
+    readGate = chunkGate
     let pair = AsyncStream.makeStream(
       of: Data.self,
       bufferingPolicy: .unbounded
@@ -174,6 +176,8 @@ public actor JSONLineTransport {
   func stop() {
     guard started else { return }
     started = false
+    readGate?.close()
+    readGate = nil
     output.value.readabilityHandler = nil
     readContinuation?.finish()
     readContinuation = nil

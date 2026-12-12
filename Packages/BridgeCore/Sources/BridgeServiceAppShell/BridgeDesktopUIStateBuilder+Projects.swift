@@ -66,7 +66,12 @@ extension BridgeDesktopUIStateBuilder {
       skills: model.skills.map(skillRow),
       canRegister: model.connectionState == .connected,
       canRemove: selected != nil && selected?.projectID != model.defaultProjectID
-        && model.connectionState == .connected
+        && model.connectionState == .connected,
+      progress: model.projectProgress,
+      progressDetail: model.projectProgressDetail.flatMap {
+        $0.plan.projectID == selected?.projectID ? $0 : nil
+      },
+      canEditPlan: model.connectionState == .connected && model.projectProgressSupported
     )
   }
 

@@ -51,6 +51,8 @@ public actor BridgeServiceApplication: BridgeMCPServiceAPI {
   let skillScanner: SkillScanner
   public nonisolated let skillHub: ServiceSkillHub?
   var taskQueueProcessor: Task<Void, Never>?
+  var taskQueueDrain: Task<Void, Never>?
+  var taskQueueDrainRequested = false
   var handoffOperations = Set<String>()
   var unscopedWorkbenchExecutions: [String: String] = [:]
   var workbenchMaintenanceAdmissions: [String: String] = [:]

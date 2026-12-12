@@ -45,22 +45,23 @@ func partsText(raw json.RawMessage) (text, think string, ok bool) {
 	return tb.String(), kb.String(), true
 }
 
-var messageReasoning = []string{"reasoning_content", "reasoning", "reasoning_details"}
-
-func reasoningText(m map[string]json.RawMessage) string {
-	for _, f := range messageReasoning[:2] {
+func chatReasoning(content, reasoning, text, details json.RawMessage) string {
+	for _, raw := range [...]json.RawMessage{content, reasoning, text} {
 		var s string
-		if decodeJSON(m[f], &s) == nil && s != "" {
+		if len(raw) > 0 && decodeJSON(raw, &s) == nil && s != "" {
 			return s
 		}
 	}
-	var details []struct {
+	if len(details) == 0 {
+		return ""
+	}
+	var parts []struct {
 		Text    string `json:"text"`
 		Summary string `json:"summary"`
 	}
-	decodeJSON(m["reasoning_details"], &details)
+	decodeJSON(details, &parts)
 	var b strings.Builder
-	for _, d := range details {
+	for _, d := range parts {
 		if d.Text != "" {
 			b.WriteString(d.Text)
 		} else {

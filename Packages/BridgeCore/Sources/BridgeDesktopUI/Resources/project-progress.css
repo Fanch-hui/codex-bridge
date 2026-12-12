@@ -1,0 +1,126 @@
+/* Project progress: sidebar marks, the 全部项目 board, and the 进度 tab (summary numbers, plan, timeline). */
+.project-library-all { padding: 0 8px 6px; }
+.project-library-all[hidden], .project-overview[hidden], .project-plan[hidden], .project-timeline[hidden],
+.project-plan [hidden] { display: none; }
+
+.project-progress-mark { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-inline-start: auto; }
+.project-running-dot { display: inline-block; flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--running); }
+.project-attention-mark { width: 14px; height: 14px; color: var(--warning); }
+.project-plan-bar { display: flex; height: 3px; overflow: hidden; border-radius: 2px; background: var(--separator-strong); }
+.project-library-row .project-plan-bar { margin-top: 5px; }
+.project-plan-bar-done { background: var(--success); }
+.project-plan-bar-doing { background: var(--accent-border); }
+
+/* Board */
+.project-overview { box-sizing: border-box; height: 100%; padding: 24px 32px 40px; overflow: auto; }
+.project-overview-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-bottom: 20px; }
+.project-overview-heading h2 { margin: 0; font-family: var(--font-display); font-size: var(--font-size-title); font-weight: 600; letter-spacing: -.018em; line-height: var(--line-height-title); }
+.project-overview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.project-overview-grid > .list-empty { grid-column: 1 / -1; }
+.project-overview-card { display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; min-width: 0; min-height: 104px; padding: 14px; border: 1px solid var(--separator); border-radius: var(--radius); color: var(--text); background: var(--surface); box-shadow: var(--shadow-card); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out); }
+.project-overview-card:hover { background: var(--control-bg-hover); }
+.project-overview-card:active { background: var(--control-bg-active); }
+.project-overview-card:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.project-overview-card.is-attention { border-color: var(--warning-border); }
+.project-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.project-card-name { min-width: 0; font-size: var(--font-size-subhead); font-weight: 600; line-height: var(--line-height-subhead); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-card-live { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; color: var(--running-strong); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
+.project-card-progress { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
+.project-card-progress .project-plan-bar { flex: 1; height: 4px; }
+.project-card-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.project-card-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: auto; color: var(--text-tertiary); font-size: var(--font-size-caption); }
+.project-card-providers { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-card-time { flex: 0 0 auto; }
+
+/* 进度 tab */
+.project-progress { display: grid; gap: 28px; }
+.project-stats { display: flex; flex-wrap: wrap; gap: 8px 32px; }
+.project-stat { display: grid; gap: 2px; margin: -6px -10px; padding: 6px 10px; border: 0; border-radius: var(--control-radius); color: var(--text); background: transparent; font: inherit; text-align: start; }
+button.project-stat { cursor: pointer; transition: background-color var(--duration-fast) var(--ease-out); }
+button.project-stat:hover { background: var(--surface-hover); }
+button.project-stat:active { background: var(--surface-pressed); }
+button.project-stat:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 0; }
+.project-stat-value { font-size: 22px; font-weight: 600; line-height: 28px; font-variant-numeric: tabular-nums; }
+.project-stat.is-zero .project-stat-value { color: var(--text-tertiary); }
+.project-stat.is-attention .project-stat-value { color: var(--warning); }
+.project-stat-label { color: var(--text-secondary); font-size: var(--font-size-caption); }
+.project-stat-delta { display: flex; gap: 6px; font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
+.project-stat-delta .is-added { color: var(--success); }
+.project-stat-delta .is-removed { color: var(--error); }
+
+.project-plan { display: grid; gap: 10px; }
+.project-plan-heading { display: flex; align-items: center; gap: 10px; min-height: 24px; }
+.project-plan-heading h3, .project-timeline h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.project-plan-count { color: var(--text-secondary); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
+.project-plan-bar-host { display: block; width: 96px; }
+.project-plan-bar-host:empty { display: none; }
+.project-plan-meta { margin-inline-start: auto; color: var(--text-tertiary); font-size: var(--font-size-caption); }
+.project-plan.is-pending { cursor: progress; }
+.project-plan.is-pending .project-plan-list, .project-plan.is-pending .project-plan-add { opacity: .65; }
+.project-plan-goal, .project-plan-title { box-sizing: border-box; min-width: 0; border: 1px solid transparent; border-radius: var(--control-radius-small); color: var(--text); background: transparent; font: inherit; transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
+.project-plan-goal { display: block; width: calc(100% + 18px); min-height: 32px; margin: 0 -9px; padding: 6px 8px; font-size: var(--font-size-subhead); line-height: var(--line-height-subhead); resize: none; overflow: hidden; }
+.project-plan-title { width: 100%; min-height: 28px; padding: 3px 8px; font-size: var(--font-size-body); line-height: var(--line-height-body); text-overflow: ellipsis; }
+:is(.project-plan-goal, .project-plan-title):not(:read-only, :disabled):hover { background: var(--surface-hover); }
+:is(.project-plan-goal, .project-plan-title):not(:read-only):focus { border-color: var(--accent); outline: none; background: var(--control-bg); box-shadow: 0 0 0 3px var(--focus-ring-soft); }
+:is(.project-plan-goal, .project-plan-title)::placeholder { color: var(--text-tertiary); }
+.project-plan-title:read-only { cursor: default; }
+
+.project-plan-group-title { display: flex; align-items: baseline; gap: 8px; padding: 14px 4px 4px; color: var(--text-secondary); font-size: var(--font-size-caption); font-weight: 600; }
+.project-plan-item { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px; border-bottom: 1px solid var(--separator); }
+.project-plan-main { flex: 1; display: grid; min-width: 0; }
+.project-plan-note { padding: 0 8px 2px; color: var(--text-secondary); font-size: var(--font-size-caption); line-height: var(--line-height-caption); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.project-plan-status { display: inline-grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; color: var(--text-tertiary); background: transparent; }
+button.project-plan-status { cursor: pointer; transition: color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
+button.project-plan-status:hover:not(:disabled) { background: var(--surface-hover); color: var(--text-secondary); }
+button.project-plan-status:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.project-plan-status .icon { width: 18px; height: 18px; }
+.project-plan-item.is-doing .project-plan-status { color: var(--accent); }
+.project-plan-item.is-done .project-plan-status { color: var(--success); }
+.project-plan-item.is-done .project-plan-title { color: var(--text-secondary); }
+.project-plan-item.is-dropped .project-plan-title { color: var(--text-tertiary); text-decoration: line-through; }
+.project-plan-links { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.project-plan-link { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; color: var(--text-tertiary); background: transparent; }
+button.project-plan-link { cursor: pointer; }
+button.project-plan-link:hover { background: var(--surface-hover); }
+.project-plan-link .icon, .project-status-icon { width: 15px; height: 15px; }
+.project-plan-link-more { color: var(--text-tertiary); font-size: var(--font-size-caption); }
+:is(.project-plan-link, .project-status-icon).is-success { color: var(--success); }
+:is(.project-plan-link, .project-status-icon).is-error { color: var(--error); }
+:is(.project-plan-link, .project-status-icon).is-warning { color: var(--warning); }
+:is(.project-plan-link, .project-status-icon).is-running { color: var(--running); }
+:is(.project-plan-link, .project-status-icon).is-neutral { color: var(--text-tertiary); }
+.project-plan-add { display: flex; align-items: center; gap: 8px; padding: 6px 4px; }
+.project-plan-add-icon { width: 16px; height: 16px; color: var(--text-tertiary); }
+.project-plan-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; color: var(--text-secondary); }
+.project-plan-empty > span { margin-inline-end: 4px; }
+
+.project-plan-menu { position: relative; flex: 0 0 auto; }
+.project-plan-menu-toggle { display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--control-radius-small); list-style: none; cursor: pointer; color: var(--text-secondary); opacity: 0; transition: opacity var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
+.project-plan-menu-toggle::-webkit-details-marker { display: none; }
+.project-plan-menu-toggle .icon { width: 14px; height: 14px; }
+.project-plan-item:hover .project-plan-menu-toggle, .project-plan-item:focus-within .project-plan-menu-toggle, .project-plan-menu[open] .project-plan-menu-toggle { opacity: 1; }
+.project-plan-menu-toggle:hover, .project-plan-menu[open] .project-plan-menu-toggle { background: var(--surface-hover); color: var(--text); }
+.project-plan.is-pending .project-plan-menu { pointer-events: none; }
+.project-plan-menu-actions { position: absolute; z-index: 10; top: calc(100% + 4px); right: 0; display: flex; flex-direction: column; gap: 2px; min-width: 132px; padding: 4px; border: 1px solid var(--separator-strong); border-radius: var(--radius); background: var(--surface-elevated); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); box-shadow: var(--shadow-popover); transform-origin: top right; }
+.project-plan-menu-actions .button { width: 100%; min-height: 28px; margin: 0; padding: 4px 8px; border: 0; border-radius: var(--control-radius-small); background: transparent; box-shadow: none; justify-content: flex-start; text-align: left; font-size: var(--font-size-caption); }
+.project-plan-menu-actions .button:hover:not(:disabled) { background: var(--surface-hover); }
+.project-plan-menu-actions .button.danger { color: var(--error); }
+.project-plan-menu-actions .button.danger:hover:not(:disabled) { background: var(--error-soft); }
+
+.project-timeline { display: grid; }
+.project-timeline-day { padding: 14px 4px 4px; color: var(--text-secondary); font-size: var(--font-size-caption); font-weight: 600; }
+.project-timeline-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 4px; border: 0; border-bottom: 1px solid var(--separator); border-radius: 0; color: var(--text); background: transparent; font: inherit; text-align: start; cursor: pointer; }
+.project-timeline-item:hover { background: var(--surface-hover); }
+.project-timeline-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.project-timeline-item .project-status-icon { flex: 0 0 auto; }
+.project-timeline-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-timeline-provider, .project-timeline-time { flex: 0 0 auto; color: var(--text-tertiary); font-size: var(--font-size-caption); font-variant-numeric: tabular-nums; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .project-running-dot { animation: project-running-pulse 1.8s ease-in-out infinite; }
+}
+@keyframes project-running-pulse { 50% { opacity: .4; } }
+
+@container (max-width: 620px) {
+  .project-overview { padding: 20px 16px; }
+}

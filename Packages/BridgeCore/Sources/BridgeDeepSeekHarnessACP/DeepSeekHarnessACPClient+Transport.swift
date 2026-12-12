@@ -84,11 +84,16 @@ extension DeepSeekHarnessACPClient {
     update: [String: ACPJSONValue],
     reasoning: Bool = false
   ) async throws {
-    guard
-      let content = update["content"]?.objectValue,
-      content["type"]?.stringValue == "text",
-      let text = content["text"]?.stringValue
+    guard let content = update["content"]?.objectValue,
+      let contentType = content["type"]?.stringValue
     else {
+      throw DeepSeekHarnessACPError.invalidMessage
+    }
+    guard contentType == "text" else {
+      // ACP agent_message_chunk can emit non-text blocks (e.g. image) in DSH 0.2.2+.
+      return
+    }
+    guard let text = content["text"]?.stringValue else {
       throw DeepSeekHarnessACPError.invalidMessage
     }
     guard !text.contains("\0")

@@ -20,15 +20,37 @@ extension BridgeServiceAppModel {
       includeCatalog || includeProjectResources || includeSettings
       || navigation == .settings || navigation == .connections || preferencesWindowIsVisible
     await refreshProjectList(using: client)
-    let directConfigurationResult = await optional(when: managementVisible) {
+    if navigation == .projects { await refreshProjectProgress(using: client) }
+    // Use two batches of independent reads. Leave room for user commands and apply
+    // replies only while they still belong to the same connection.
+    async let configuration = optional(when: managementVisible) {
       try await client.directConfiguration()
     }
-    async let instructionsResult = optional(when: includeSettings && !includeCatalog) {
+    async let instructions = optional(when: includeSettings && !includeCatalog) {
       try await client.customInstructions()
     }
-    let agentCatalogResult = await optional(when: managementVisible && workbenchActive) {
+    async let directMode = optional { try await client.directApprovalMode() }
+    async let taskMode = optional { try await client.taskStartApprovalMode() }
+    async let concurrency = optional { try await client.projectWriteConcurrency() }
+    async let catalog = optional(when: managementVisible && workbenchActive) {
       try await client.agentCatalog()
     }
+    let (
+      configurationResult, instructionsResult, directApprovalModeResult,
+      taskStartApprovalModeResult, writeConcurrencyResult, agentCatalogResult
+    ) =
+      await (configuration, instructions, directMode, taskMode, concurrency, catalog)
+    guard !stopped, catalogConnectionGeneration == codexModelCatalogRequests.connectionGeneration
+    else { return }
+    if let value = configurationResult, directConfiguration != value {
+      directConfiguration = value
+    }
+    if let value = instructionsResult, customInstructions != value { customInstructions = value }
+    if let value = agentCatalogResult, isLightweightMode == false {
+      applyAgentCatalogSnapshot(value)
+    }
+
+    let agentMCPScope = selectedAgentMCPScope
     async let taskResult = optional(when: workbenchActive) {
       try await client.tasks(IPCTaskListRequest(limit: 200))
     }
@@ -36,28 +58,12 @@ extension BridgeServiceAppModel {
       try await client.approvals(taskID: nil)
     }
     async let directApprovalResult = optional { try await client.pendingDirectApprovals() }
-    let directApprovalModeResult = await optional { try await client.directApprovalMode() }
-    let taskStartApprovalModeResult = await optional {
-      try await client.taskStartApprovalMode()
-    }
-    let writeConcurrencyResult = await optional { try await client.projectWriteConcurrency() }
-    let mcpClientResult = await optional(when: managementVisible) { try await client.mcpClients() }
-    let cloudResult = await optional(when: managementVisible) {
+    async let mcpClientResult = optional(when: managementVisible) { try await client.mcpClients() }
+    async let cloudResult = optional(when: managementVisible) {
       try await client.geminiCloudStatus()
     }
-    let agentMCPScope = selectedAgentMCPScope
-    let deepSeekHarnessMCPResult = await optional(when: managementVisible) {
+    async let deepSeekHarnessMCPResult = optional(when: managementVisible) {
       try await client.deepSeekHarnessMCPServers(scope: agentMCPScope)
-    }
-
-    if let value = directConfigurationResult, directConfiguration != value {
-      directConfiguration = value
-    }
-    if let value = await instructionsResult, customInstructions != value {
-      customInstructions = value
-    }
-    if let value = agentCatalogResult {
-      applyAgentCatalogSnapshot(value)
     }
 
     if let projectID = selectedProjectID, projectDetails[projectID] == nil,
@@ -95,11 +101,11 @@ extension BridgeServiceAppModel {
     if let value = writeConcurrencyResult, projectWriteConcurrency != value {
       projectWriteConcurrency = value
     }
-    if let value = cloudResult, geminiCloudStatus != value { geminiCloudStatus = value }
-    if let value = mcpClientResult, mcpClients != value {
+    if let value = await cloudResult, geminiCloudStatus != value { geminiCloudStatus = value }
+    if let value = await mcpClientResult, mcpClients != value {
       mcpClients = value
     }
-    if let value = deepSeekHarnessMCPResult,
+    if let value = await deepSeekHarnessMCPResult,
       selectedAgentMCPScope == agentMCPScope,
       deepSeekHarnessMCPServers != value.servers
     {

@@ -15,6 +15,27 @@ public enum ServiceFrameKind {
   }
 }
 
+enum ServiceWireFrame {
+  /// Prefix the request tag in the final frame so multiplexed requests copy
+  /// their message body once, even when it includes a large attachment.
+  static func encode(kind: UInt8, payload: Data, tag: UInt64? = nil) throws -> Data {
+    let overhead = tag == nil ? 0 : ServiceMultiplexedFrame.tagByteCount
+    guard payload.count <= ServiceFrameKind.maximumPayloadBytes(for: kind) - overhead else {
+      throw BridgeServiceIPCCodecError.messageTooLarge
+    }
+    var frame = Data(capacity: 5 + overhead + payload.count)
+    frame.append(kind)
+    var length = UInt32(overhead + payload.count).littleEndian
+    withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
+    if let tag {
+      var value = tag.littleEndian
+      withUnsafeBytes(of: &value) { frame.append(contentsOf: $0) }
+    }
+    frame.append(payload)
+    return frame
+  }
+}
+
 public enum ServiceMultiplexedFrame {
   public static let tagByteCount = MemoryLayout<UInt64>.size
 

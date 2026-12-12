@@ -40,6 +40,10 @@ const result = await esbuild.build({
   metafile: true,
   banner: { js: 'import { createRequire as __bridgeCreateRequire } from "node:module"; const require = __bridgeCreateRequire(import.meta.url);' },
 });
+const bundled = path.join(build, "vendor.mjs");
+// Keep the SDK's whitespace character set unchanged without emitting a trailing tab.
+const bundledSource = await readFile(bundled, "utf8");
+await writeFile(bundled, bundledSource.replaceAll("new Set(`\t\n", "new Set(`\\t\\n"));
 await writeFile(path.join(build, "vendor-meta.json"), JSON.stringify(result.metafile, null, 2) + "\n");
 const builtins = new Set(builtinModules.map(name => name.replace(/^node:/, "")));
 for (const output of Object.values(result.metafile.outputs)) {
@@ -49,7 +53,7 @@ for (const output of Object.values(result.metafile.outputs)) {
     }
   }
 }
-const vendor = await import(pathToFileURL(path.join(build, "vendor.mjs")));
+const vendor = await import(pathToFileURL(bundled));
 for (const method of ["startup", "query", "listSessions", "getSessionMessages", "getSessionInfo"]) {
   if (typeof vendor[method] !== "function") throw new Error(`Claude SDK export is unavailable: ${method}`);
 }

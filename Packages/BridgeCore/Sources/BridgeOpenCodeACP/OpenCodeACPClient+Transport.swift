@@ -67,6 +67,7 @@ extension OpenCodeACPClient {
   }
 
   func yield(_ event: OpenCodeACPClientEvent) async {
+    guard publishesEvents else { return }
     let envelope = OpenCodeACPClientEventEnvelope(
       sequence: nextEventSequence,
       event: event

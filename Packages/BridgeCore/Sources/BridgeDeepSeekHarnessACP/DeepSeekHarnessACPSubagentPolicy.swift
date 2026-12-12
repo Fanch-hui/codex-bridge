@@ -8,8 +8,8 @@ enum DeepSeekHarnessACPSubagentPolicy {
   ]
   private static let disabledPackages: Set<String> = [
     "@deepseek-ai/dsh-tool-subagent", "@deepseek-ai/dsh-tool-subagent-control",
-    "@deepseek-ai/dsh-experimental-tool-agent-team", "@deepseek-ai/dsh-tool-ralph",
-    "@deepseek-ai/dsh-tool-workflow",
+    "@deepseek-ai/dsh-experimental-tool-agent-team", "@deepseek-ai/dsh-tool-agent-team",
+    "@deepseek-ai/dsh-tool-ralph", "@deepseek-ai/dsh-tool-workflow",
   ]
   private static let requiredIDs: Set<String> = ["tool-subagent", "tool-subagent-fork"]
   private static let environmentKeys: Set<String> = [

@@ -58,6 +58,9 @@ public final class SystemBridgeServiceRegistration: BridgeServiceRegistrationMan
 
   private let service: SMAppService
   private let temporaryStopKey = "bridge.service.temporarilyStopped"
+  /// Set once launchd failed to spawn the managed BundleProgram on this Mac. Later registrations
+  /// go straight to the absolute-path LaunchAgent, since re-registering the BundleProgram fails again.
+  private let bundleProgramUnsupportedKey = "bridge.service.bundleProgramUnsupported"
   private let plistName: String
   private let machServiceName: String
 
@@ -110,6 +113,13 @@ public final class SystemBridgeServiceRegistration: BridgeServiceRegistrationMan
 
   public func register() throws {
     guard service.status != .requiresApproval, !userLaunchAgentRequiresApproval else { return }
+    if UserDefaults.standard.bool(forKey: bundleProgramUnsupportedKey) {
+      guard let executable = locateServiceExecutable() else {
+        throw BridgeServiceRegistrationError.executableNotFound
+      }
+      try registerUserLaunchAgent(executableURL: executable)
+      return
+    }
     do {
       try service.register()
       if service.status == .enabled || service.status == .requiresApproval {
@@ -226,6 +236,7 @@ public final class SystemBridgeServiceRegistration: BridgeServiceRegistrationMan
       }
       // Re-registering the same BundleProgram repeats launchd's pre-exec failure.
       try await service.unregister()
+      UserDefaults.standard.set(true, forKey: bundleProgramUnsupportedKey)
       try registerUserLaunchAgent(executableURL: executable)
     } else {
       try await unregister()

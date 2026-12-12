@@ -3,7 +3,7 @@
 
   function create(configuration) {
   var pending = new Map(), callQueue = [], activeCalls = 0, drainingCalls = false, sequence = 0, sender = null;
-  var enabled = true;
+  var enabled = true, starting = null;
   var reads = new Map(), readQueue = [], activeReads = 0, retryDelays = [100, 250, 500];
 
   function requestID() {
@@ -11,7 +11,12 @@
     return (configuration.prefix || "dsh-") + Date.now().toString(36) + "-" + (++sequence).toString(36);
   }
 
-  function configure(emit) { sender = emit; }
+  function configure(emit) {
+    if (sender !== emit) invalidateStartup();
+    sender = emit;
+  }
+
+  function invalidateStartup() { starting = null; }
 
   function unavailable() {
     var error = new Error(configuration.unavailable);
@@ -22,6 +27,7 @@
   function setEnabled(value) {
     enabled = !!value;
     if (enabled) return;
+    invalidateStartup();
     callQueue.splice(0).forEach(function (entry) {
       if (pending.get(entry.id) !== entry) return;
       pending.delete(entry.id);
@@ -54,6 +60,11 @@
     options = options || {};
     if (!enabled) return Promise.reject(unavailable());
     if (!sender) return Promise.reject(new Error("后台 Service 未连接。"));
+    // Split panes start the same local engine. Share only its simultaneous,
+    // parameterless readiness check, never a command or an earlier connection.
+    var startup = configuration.command === "embeddedDSH" && action === "status" &&
+      options.startup && !options.command && !options.requestID && !options.timeoutMs && !Object.keys(payload || {}).length;
+    if (startup && starting) return starting.promise;
     var id = options.requestID || requestID();
     if (pending.has(id)) return pending.get(id).promise;
     var input;
@@ -67,6 +78,7 @@
       readOnly: readOnly,
       timeoutMs: timeoutFor(action, options.timeoutMs),
       promise: promise, resolve: resolveRequest, reject: rejectRequest, sent: false, timer: null };
+    if (startup) starting = entry;
     pending.set(id, entry); callQueue.push(entry); drainCalls();
     return promise;
   }
@@ -97,6 +109,7 @@
 
   function finishCall(entry, failed, result) {
     if (pending.get(entry.id) !== entry) return;
+    if (entry === starting) invalidateStartup();
     pending.delete(entry.id); global.clearTimeout(entry.timer); activeCalls--;
     if (failed) entry.reject(result); else entry.resolve(result);
     drainCalls();
@@ -182,7 +195,7 @@
     });
   }
 
-  return { configure: configure, setEnabled: setEnabled, call: call, read: read,
+  return { configure: configure, setEnabled: setEnabled, invalidateStartup: invalidateStartup, call: call, read: read,
     receive: receive, requestID: requestID, openExternalURL: openExternalURL };
   }
   global.CodexBridgeDesktopEmbeddedDSHTransport = create({ command: "embeddedDSH", prefix: "",

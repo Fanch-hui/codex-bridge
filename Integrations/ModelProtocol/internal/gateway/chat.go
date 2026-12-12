@@ -39,6 +39,7 @@ type cRequest struct {
 		Content          json.RawMessage `json:"content"`
 		ReasoningContent json.RawMessage `json:"reasoning_content,omitempty"`
 		Reasoning        json.RawMessage `json:"reasoning,omitempty"`
+		ReasoningText    json.RawMessage `json:"reasoning_text,omitempty"`
 		ReasoningDetails json.RawMessage `json:"reasoning_details,omitempty"`
 		ToolCalls        []cToolCall     `json:"tool_calls,omitempty"`
 		ToolCallID       string          `json:"tool_call_id,omitempty"`
@@ -141,11 +142,7 @@ func readChat(body []byte, facts bool) (*Request, error) {
 			}
 			msg := Message{Role: "assistant"}
 
-			if think := reasoningText(map[string]json.RawMessage{
-				"reasoning_content": m.ReasoningContent,
-				"reasoning":         m.Reasoning,
-				"reasoning_details": m.ReasoningDetails,
-			}); think != "" {
+			if think := chatReasoning(m.ReasoningContent, m.Reasoning, m.ReasoningText, m.ReasoningDetails); think != "" {
 				msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: think})
 			}
 			msg.Parts = append(msg.Parts, chatParts(m.Content)...)
@@ -1118,6 +1115,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 				Content          json.RawMessage `json:"content"`
 				ReasoningContent string          `json:"reasoning_content"`
 				Reasoning        string          `json:"reasoning"`
+				ReasoningText    string          `json:"reasoning_text"`
 				ToolCalls        []cToolCall     `json:"tool_calls"`
 
 				ExtraContent struct {
@@ -1165,10 +1163,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 			}
 		}
 
-		t := c.Delta.ReasoningContent
-		if t == "" {
-			t = c.Delta.Reasoning
-		}
+		t := cmp.Or(c.Delta.ReasoningContent, c.Delta.Reasoning, c.Delta.ReasoningText)
 
 		var content string
 		if text, think, ok := partsText(c.Delta.Content); ok {

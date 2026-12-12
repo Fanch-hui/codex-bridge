@@ -123,6 +123,13 @@ public final class BridgeServiceAppModel: ObservableObject {
   @Published public internal(set) var projectPaths: [String: String] = [:]
   @Published public internal(set) var projectRootChanges: [String: IPCProjectRootChange] = [:]
   @Published public internal(set) var projectDetails: [String: MCPProjectDetail] = [:]
+  @Published var projectProgress: [BridgeProjectProgressSummary] = []
+  @Published var projectProgressDetail: BridgeProjectProgressDetail?
+  /// False until the service answers a progress read; older services keep plans read-only.
+  @Published var projectProgressSupported = false
+  var projectProgressGeneration: UInt64 = 0
+  var isReadingProjectProgress = false
+  var projectProgressReadPending = false
   @Published var deepSeekDesktopStates: [String: BridgeDesktopDeepSeekHarnessDesktopState] = [:]
   @Published var deepSeekDesktopBusy = false
   var deepSeekDesktopRefreshInFlight = false

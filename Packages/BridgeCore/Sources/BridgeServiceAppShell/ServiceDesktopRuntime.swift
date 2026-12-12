@@ -125,6 +125,9 @@ extension BridgeServiceAppModel {
       projectPaths = [:]
       projectRootChanges = [:]
       defaultProjectID = nil
+      projectProgress = []
+      projectProgressDetail = nil
+      projectProgressSupported = false
       agentProviders = []
       agentInstallations = []
       agentModelOptions = []

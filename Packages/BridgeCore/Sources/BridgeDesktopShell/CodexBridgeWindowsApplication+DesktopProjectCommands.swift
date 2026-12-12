@@ -71,6 +71,8 @@
         return saveBlacklist(payload, auxiliary: auxiliary)
       case .removeProjectBlacklist:
         return removeBlacklist(payload, auxiliary: auxiliary)
+      case .updateProjectPlan:
+        startProjectPlanUpdate(payload, management: management)
       case .openThread:
         return openThread(payload, model: model, management: management, auxiliary: auxiliary)
       default:

@@ -6,6 +6,7 @@ struct PiExecutableResolution {
   let executableArgv: [String]
   let entry: SecureFileArtifactSnapshot
   let manifest: SecureFileArtifactSnapshot?
+  let packageVersion: String?
 
   var artifacts: [AgentInstallationArtifact] {
     var values = [Self.artifact(entry, role: .runtimeManifest)]
@@ -38,7 +39,8 @@ enum PiExecutableResolver {
       return PiExecutableResolution(
         executableArgv: [node.canonicalPath, entry.canonicalPath],
         entry: entry,
-        manifest: package.manifest
+        manifest: package.manifest,
+        packageVersion: package.object["version"] as? String
       )
     }
     let suffix = URL(fileURLWithPath: executable.canonicalPath).pathExtension.lowercased()
@@ -46,14 +48,16 @@ enum PiExecutableResolver {
       return PiExecutableResolution(
         executableArgv: [node.canonicalPath, executable.canonicalPath],
         entry: executable,
-        manifest: nil
+        manifest: nil,
+        packageVersion: nil
       )
     }
     guard suffix != "cmd", suffix != "bat" else {
       throw PiRPCError.invalidArgument("pi_package_manifest_missing")
     }
     return PiExecutableResolution(
-      executableArgv: [executable.canonicalPath], entry: executable, manifest: nil)
+      executableArgv: [executable.canonicalPath], entry: executable, manifest: nil,
+      packageVersion: nil)
   }
 
   private static func package(for executablePath: String) throws -> Package? {

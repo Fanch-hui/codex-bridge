@@ -10,10 +10,21 @@ stream credit protocol and request implementations remain in use. The service
 must run only one host for an installation and wait for its exit before starting
 a replacement; this is the renewal ownership boundary.
 
+The host incorporates provider fixes from
+[Magpie v0.1.6259](https://github.com/yetone/magpie/tree/468e3c6b25684028760a0df0d7095d8d03d454a3).
+Concurrent requests share model discovery within each account. Signing in again
+invalidates only that account's catalog and loader. Oversized replies fail the
+individual request within Bridge's 16 MiB transport limit. The host strips
+upstream's additional private caller and parent-subagent headers from vendor
+requests. Upstream's credential files, routing, and non-provider RPC methods
+are outside the Bridge host contract.
+[Magpie v0.1.6261](https://github.com/yetone/magpie/compare/v0.1.6259...v0.1.6261)
+does not change the provider host.
+
 The host runs as `bun vendor/provider-host/host.js`, with one JSON object per stdin or
 stdout line. `init` accepts a private absolute `directory` and `plugins`, each
 with `spec`, absolute installed `target`, and optional `options`. Available
-operations are `providers`, `prompt`, `validate`, `authorize`, `callback`,
+operations are `providers`, `authMethods`, `providerSummary`, `prompt`, `validate`, `authorize`, `callback`,
 `apiKey`, `load`, `usage`, `check`, `signOut`, `reload`, `fetch`, `credit`, and
 `abort`. Provider calls accept the upstream parameters; `providers` additionally
 accepts an optional `provider` filter. Authentication callbacks use

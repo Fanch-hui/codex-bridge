@@ -13,7 +13,7 @@ extension BridgeServiceClient {
       )
       return response
     } catch {
-      throw Self.mapAppUpdateCompatibilityError(error)
+      throw Self.mapUnsupportedOperation(error)
     }
   }
 
@@ -24,7 +24,7 @@ extension BridgeServiceClient {
         payload: Optional<IPCMutationResponse>.none
       )
     } catch {
-      throw Self.mapAppUpdateCompatibilityError(error)
+      throw Self.mapUnsupportedOperation(error)
     }
   }
 
@@ -34,18 +34,6 @@ extension BridgeServiceClient {
     try await call(operation: .messageCenterSecret, payload: request)
   }
 
-  private static func mapAppUpdateCompatibilityError(_ error: Error) -> Error {
-    guard let codecError = error as? BridgeServiceIPCCodecError else { return error }
-    switch codecError {
-    case .requestMismatch:
-      return BridgeServiceClientError.serviceRestartRequired
-    case .remoteError(let remote)
-    where remote.code == "invalid_request" || remote.code == "unsupported_operation":
-      return BridgeServiceClientError.serviceRestartRequired
-    default:
-      return error
-    }
-  }
 }
 
 #if os(Windows) || os(Linux)

@@ -73,6 +73,7 @@ public enum BridgeDesktopCommand: String, Codable, Sendable {
   case saveProjectCommand
   case removeProjectCommand
   case saveProjectBlacklist
+  case updateProjectPlan
   case removeProjectBlacklist
   case openThread
   case selectLog
@@ -226,6 +227,9 @@ public struct BridgeDesktopCommandPayload: Codable, Equatable, Sendable {
   /// Split view: the latest task of each session shown in a pane.
   public let taskIDs: [String]?
   public let panes: [WorkbenchPaneDescriptor]?
+  /// Project plan edit: the revision the edits apply to and the ordered operations.
+  public let planRevision: Int64?
+  public let planOperations: [IPCProjectPlanOperation]?
 
   public init(
     navigation: BridgeDesktopNavigation? = nil,
@@ -303,7 +307,9 @@ public struct BridgeDesktopCommandPayload: Codable, Equatable, Sendable {
     sdkRoot: String? = nil,
     viewport: BridgeDesktopBrowserViewport? = nil,
     taskIDs: [String]? = nil,
-    panes: [WorkbenchPaneDescriptor]? = nil
+    panes: [WorkbenchPaneDescriptor]? = nil,
+    planRevision: Int64? = nil,
+    planOperations: [IPCProjectPlanOperation]? = nil
   ) {
     self.navigation = navigation
     self.taskID = taskID
@@ -381,6 +387,8 @@ public struct BridgeDesktopCommandPayload: Codable, Equatable, Sendable {
     self.viewport = viewport
     self.taskIDs = taskIDs
     self.panes = panes
+    self.planRevision = planRevision
+    self.planOperations = planOperations
   }
 }
 

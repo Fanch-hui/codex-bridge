@@ -201,6 +201,20 @@ public protocol BridgeMCPServiceAPI: Sendable {
     deadline: ContinuousClock.Instant
   ) async throws -> MCPProjectChanges
 
+  func serviceProjectPlan(
+    projectID: String,
+    deadline: ContinuousClock.Instant
+  ) async throws -> MCPProjectPlan
+
+  /// Applies a revision-checked batch; `actor` names the client recorded as the editor.
+  func serviceUpdateProjectPlan(
+    projectID: String,
+    baseRevision: Int64,
+    changes: [MCPProjectPlanChange],
+    actor: String,
+    deadline: ContinuousClock.Instant
+  ) async throws -> MCPProjectPlan
+
   func serviceDirectWriteFile(
     _ request: MCPDirectWriteRequest,
     deadline: ContinuousClock.Instant
@@ -283,6 +297,23 @@ public protocol BridgeMCPServiceAPI: Sendable {
 }
 
 extension BridgeMCPServiceAPI {
+  public func serviceProjectPlan(
+    projectID: String,
+    deadline: ContinuousClock.Instant
+  ) async throws -> MCPProjectPlan {
+    throw BridgeMCPQueryError.unavailable
+  }
+
+  public func serviceUpdateProjectPlan(
+    projectID: String,
+    baseRevision: Int64,
+    changes: [MCPProjectPlanChange],
+    actor: String,
+    deadline: ContinuousClock.Instant
+  ) async throws -> MCPProjectPlan {
+    throw BridgeMCPQueryError.unavailable
+  }
+
   public func serviceWaitTask(
     taskID: String,
     timeoutSeconds: Int,

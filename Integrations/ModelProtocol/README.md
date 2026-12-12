@@ -17,6 +17,15 @@ fallback search tool name and the Claude reasoning seal prefix use neutral
 names; seals with the upstream prefix remain readable. Plugin-facing JSON
 fields keep their upstream names.
 
+The conversion includes fixes from
+[Magpie v0.1.6259](https://github.com/yetone/magpie/tree/468e3c6b25684028760a0df0d7095d8d03d454a3).
+It accepts `reasoning_text` in Chat messages and deltas, preserves boundaries
+between Responses reasoning summaries, and decodes function calls supplied in
+`response.output_item.done` without an earlier add event. The supported protocol
+set stays Chat Completions, Responses, and Anthropic Messages.
+[Magpie v0.1.6261](https://github.com/yetone/magpie/compare/v0.1.6259...v0.1.6261)
+does not change the extracted conversion code.
+
 ## Build
 
 Go 1.26.8 or later is required. Build one of the six desktop targets with:

@@ -7,7 +7,9 @@
       let data = environment["XDG_DATA_HOME"] ?? join(home, ".local/share")
       var directories = [
         "/usr/local/bin", "/usr/bin", "/bin", "/snap/bin",
-        join(home, "bin"), join(home, ".local/bin"), join(home, ".cargo/bin"),
+        join(home, "bin"), join(home, ".local/bin"),
+        join(home, ".codex/packages/standalone/current/bin"), join(home, ".codex/bin"),
+        join(home, ".cargo/bin"),
         join(home, ".bun/bin"), join(home, ".volta/bin"), join(home, ".asdf/shims"),
         join(home, ".mise/shims"), join(home, ".nodenv/shims"), join(home, ".yarn/bin"),
         join(home, ".config/yarn/global/node_modules/.bin"), join(data, "pnpm"),

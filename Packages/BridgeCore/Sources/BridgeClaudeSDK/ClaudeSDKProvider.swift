@@ -223,7 +223,7 @@ public struct ClaudeSDKProvider: AgentProvider, AgentInstallationArtifactProvidi
 
   static func validate(_ metadata: ACPJSONValue) throws {
     guard metadata["revision"]?.intValue == 1,
-      metadata["sdkVersion"]?.stringValue == "0.3.317"
+      metadata["sdkVersion"]?.stringValue == "0.3.341"
     else { throw AgentRuntimeError.unsupportedProtocol("claude-sdk-v1") }
   }
 

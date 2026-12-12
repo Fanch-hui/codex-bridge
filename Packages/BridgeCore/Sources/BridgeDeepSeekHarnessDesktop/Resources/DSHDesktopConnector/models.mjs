@@ -12,6 +12,13 @@ export function decodeModel(key) {
 export function defaults(selection) {
   return { modelID: modelKey(selection.provider, selection.model), ...(selection.reasoningEffort === undefined ? {} : { effort: selection.reasoningEffort }) };
 }
+export function readModelCatalog(ctx) {
+  if (typeof ctx.sessionController.modelCatalog === 'function') return ctx.sessionController.modelCatalog();
+  // DSH moved the catalog from SessionController to its own Host service.
+  const controller = ctx.get('modelController');
+  if (typeof controller?.catalog === 'function') return controller.catalog();
+  throw fault('native_model_catalog_unavailable', 'Desktop Host has no model catalog service');
+}
 export function flattenCatalog(catalog) {
   return catalog.groups.flatMap(group => group.models.map(model => ({
     id: modelKey(group.id, model.id), provider: group.id, modelID: model.id,
@@ -27,7 +34,7 @@ export async function saveDefaults(ctx, params) {
   const selected = params.modelID == null || params.modelID === '' ? { provider: current.provider, model: current.model } : decodeModel(params.modelID);
   const modelID = modelKey(selected.provider, selected.model);
   const effort = params.effort == null || params.effort === '' ? undefined : params.effort;
-  const catalog = flattenCatalog(await ctx.sessionController.modelCatalog());
+  const catalog = flattenCatalog(await readModelCatalog(ctx));
   const model = catalog.find(item => item.id === modelID);
   if (!model) throw fault('model_unavailable', 'Native model is absent from the current desktop catalog');
   if (effort !== undefined && !model.efforts.includes(effort)) throw fault('effort_unavailable', 'Native model does not support this effort');

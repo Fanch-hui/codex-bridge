@@ -6,8 +6,7 @@
   var M = global.CodexBridgeDesktopEmbeddedDSHMarkdown;
   var Metrics = global.CodexBridgeDesktopEmbeddedDSHMetrics;
 
-  // Tool arguments are re-projected from the same history records on every render, so objects are
-  // formatted once and remembered by reference; primitives are cheap and formatted directly.
+  // Tool arguments can recur across history projections.
   var formattedObjects = new WeakMap();
   function formatValue(value) {
     var text;
@@ -58,12 +57,17 @@
     var newer = S.button("查看较新消息", null, null, null, "small dsh-bridge-earlier");
     var empty = S.node("div", "dsh-chat-empty"), emptyText = S.node("h3", "dsh-chat-empty-title", "想完成什么？");
     var list = S.node("div", "dsh-chat-conversation"), metrics = Metrics.create();
+    if (configuration.draft) {
+      empty.classList.add("dsh-draft-intro");
+      empty.appendChild(S.icon("bridge.link", "bridge-mark"));
+    }
     empty.appendChild(emptyText); viewport.appendChild(earlier); viewport.appendChild(empty); viewport.appendChild(list); viewport.appendChild(newer);
     root.appendChild(viewport); root.appendChild(edgeBlur(false)); root.appendChild(edgeBlur(true)); root.appendChild(metrics.root);
     var nodes = new Map(), markdown = new Map(), positions = new Map(), sessionID, options = {}, following = true, pendingPosition = null;
     var contentReader = global.CodexBridgeDesktopEmbeddedDSHContent && global.CodexBridgeDesktopEmbeddedDSHContent.create();
     if (contentReader) root.appendChild(contentReader.root);
     var windowStart = null, lastEntries = [], lastDisplayEntries = [], lastProjectTitle = "", windowSize = 200;
+    var live = null;
     var unsubscribeCards = cards && cards.subscribe ? cards.subscribe(function () {
       nodes.forEach(function (item) { if (item.__agentCard) cards.render(item.__agentCard.entry, item); });
     }) : null;
@@ -135,8 +139,38 @@
       if (holder.parentNode !== parent) parent.appendChild(holder);
     }
 
+    // Live rows are shared by the full history and the grouped display. Keep both current
+    // even when the user is reading a page where those rows have no mounted node.
+    function updateLiveRow(entry, text) {
+      if (!entry || entry.text === text) return;
+      entry.text = text;
+      var key = entry.kind + ":" + entry.id, item = nodes.get(key);
+      if (!item) return;
+      var value = entryValue(entry, key), upstream = global.CodexBridgeDesktopDSHConversationView;
+      if (upstream) upstream.update(item, value, sessionID);
+      else if (entry.kind === "message") C.updateMessage(item, value);
+      else C.updateDisclosure(item, value, sessionID);
+    }
+
     function update(id, projectTitle, records, streamText, pending, streamReasoning, nextOptions) {
+      var previous = options;
       options = nextOptions || {};
+      var tools = Array.isArray(options.streamTools) ? options.streamTools : [];
+      var simpleStream = !pending && !tools.length && (streamText || streamReasoning)
+        && Array.isArray(records) && Object.isFrozen(records);
+      if (simpleStream && live && live.records === records && sessionID === id && lastProjectTitle === projectTitle
+          && !!live.text === !!streamText && !!live.reasoning === !!streamReasoning
+          && previous.projections === options.projections && previous.running === options.running
+          && previous.contextSettings === options.contextSettings && previous.hasMore === options.hasMore
+          && previous.loadingEarlier === options.loadingEarlier) {
+        updateLiveRow(live.reasoning, streamReasoning);
+        updateLiveRow(live.text, streamText);
+        if (following && !pendingPosition) {
+          if (windowStart + windowSize < lastDisplayEntries.length) render(id, projectTitle, lastEntries);
+          else viewport.scrollTop = viewport.scrollHeight;
+        }
+        return;
+      }
       var entries = P.project(records);
       (Array.isArray(pending) ? pending : pending ? [pending] : []).forEach(function (item) {
         if (P.hasRequest(records, item.requestId)) return;
@@ -144,10 +178,13 @@
         var text = [item.text, attachments ? "[图片 × " + attachments + "]" : ""].filter(Boolean).join("\n");
         entries.push({ id: "pending:" + item.requestId, kind: "message", role: "用户", text: text });
       });
-      if (streamReasoning) entries.push({ id: "stream-reasoning", kind: "reasoning", text: streamReasoning, isFinal: false });
-      if (streamText) entries.push({ id: "stream", kind: "message", role: "助手", text: streamText, isFinal: false });
-      var callIDs = new Set(entries.filter(function (entry) { return entry.kind === "tool"; }).map(function (entry) { return entry.callID; }));
-      (Array.isArray(options.streamTools) ? options.streamTools : []).forEach(function (tool) {
+      var reasoning = streamReasoning && { id: "stream-reasoning", kind: "reasoning", text: streamReasoning, isFinal: false };
+      var text = streamText && { id: "stream", kind: "message", role: "助手", text: streamText, isFinal: false };
+      live = simpleStream ? { records: records, reasoning: reasoning, text: text } : null;
+      if (reasoning) entries.push(reasoning);
+      if (text) entries.push(text);
+      var callIDs = tools.length && new Set(entries.filter(function (entry) { return entry.kind === "tool"; }).map(function (entry) { return entry.callID; }));
+      tools.forEach(function (tool) {
         if (!tool || !tool.id || callIDs.has(tool.id)) return;
         entries.push({ id: "stream:" + tool.id, callID: tool.id, kind: "tool", name: tool.name || "工具", input: tool.input, status: "运行中" });
       });
@@ -328,8 +365,9 @@
     }
 
     return {
-      root: root, update: update,
+      root: root, empty: empty, update: update,
       updateBridge: function (id, messages, nextOptions) {
+        live = null;
         options = nextOptions || {}; options.contextSettings = false;
         render(id, "", P.projectBridge(messages));
       },
@@ -357,6 +395,7 @@
         return revealEntry(lastDisplayEntries.findIndex(function (entry) { return entryHasChild(entry, childID); }));
       },
       dispose: function () {
+        live = null;
         nodes.forEach(function (item) { if (item.__dshHost) global.CodexBridgeDesktopDSHConversationView.dispose(item); });
         nodes.clear();
         if (unsubscribeCards) unsubscribeCards();

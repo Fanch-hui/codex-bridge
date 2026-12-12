@@ -13,17 +13,23 @@ public actor ExternalAgentConnection {
 
   private struct Pending: Sendable {
     let agent: ExternalAgentConnectionAgent
+    let purpose: String
+    let compatibility: [String: Bool]?
     let url: URL
     let previous: Data?
     let next: Data
     let changes: [ACPJSONValue]
     let companion: CompanionFile?
+    /// True when the companion file must not already exist before publishing.
+    let requireAbsentCompanion: Bool
     /// A companion written by the connection this preview replaces.
     let replacedCompanionURL: URL?
   }
 
   private struct Journal: Codable, Sendable {
     let agent: ExternalAgentConnectionAgent
+    var purpose: String? = nil
+    var compatibility: [String: Bool]? = nil
     let configurationURL: URL
     let changes: [ACPJSONValue]
     let previousSHA256: String?
@@ -76,7 +82,8 @@ public actor ExternalAgentConnection {
     if !known.isEmpty { options["limits"] = .object(known) }
     return try await prepare(
       agent: agent, configurationURL: configurationURL, purpose: "model",
-      options: .object(options), companion: codexCatalog, replacing: receipt)
+      compatibility: compatibility, options: .object(options), companion: codexCatalog,
+      replacing: receipt)
   }
 
   public func previewMCP(
@@ -85,6 +92,7 @@ public actor ExternalAgentConnection {
   ) async throws -> ExternalAgentConnectionPreview {
     try await prepare(
       agent: agent, configurationURL: configurationURL, purpose: "mcp",
+      compatibility: nil,
       options: .object([
         "command": .string(command), "args": .array(arguments.map(ACPJSONValue.string)),
       ]), replacing: receipt)
@@ -99,25 +107,47 @@ public actor ExternalAgentConnection {
     guard try read(pending.url) == pending.previous else {
       throw ExternalAgentConnectionError.configurationChanged
     }
+    if pending.requireAbsentCompanion, let companion = pending.companion,
+      FileManager.default.fileExists(atPath: companion.url.path)
+    {
+      throw ExternalAgentConnectionError.configurationChanged
+    }
     try validateCodexPromptCatalog(
       agent: pending.agent, configurationURL: pending.url, changes: pending.changes)
     let receipt = ExternalAgentConnectionReceipt(previewID: id)
     let reference = try SecretReference(validating: receipt.secretReference)
     let journal = Journal(
-      agent: pending.agent, configurationURL: pending.url, changes: pending.changes,
+      agent: pending.agent, purpose: pending.purpose, compatibility: pending.compatibility,
+      configurationURL: pending.url, changes: pending.changes,
       previousSHA256: pending.previous.map { SecureFileRevision.digest(of: $0).sha256 },
       nextSHA256: SecureFileRevision.digest(of: pending.next).sha256,
       companionURL: pending.companion?.url ?? pending.replacedCompanionURL)
     try secrets.store(JSONEncoder().encode(journal), for: reference)
+    var publishedNewCompanion = false
     do {
-      if let companion = pending.companion { try publish(companion.data, at: companion.url) }
+      if let companion = pending.companion {
+        try publish(companion.data, at: companion.url)
+        publishedNewCompanion = pending.requireAbsentCompanion
+      }
       try publish(pending.next, at: pending.url)
     } catch let operationError {
+      if publishedNewCompanion, let companion = pending.companion {
+        try? removeCompanion(companion.url)
+      }
       do { try secrets.remove(reference) } catch let cleanupError {
         throw ExternalAgentConnectionCleanupFailure(
           operation: .apply, operationError: operationError, cleanupError: cleanupError)
       }
       throw operationError
+    }
+    if let oldCompanion = pending.replacedCompanionURL,
+      oldCompanion.standardizedFileURL != pending.companion?.url.standardizedFileURL
+    {
+      if (try? removeCompanion(oldCompanion)) != nil {
+        var updatedJournal = journal
+        updatedJournal.companionURL = pending.companion?.url
+        try? secrets.store(JSONEncoder().encode(updatedJournal), for: reference)
+      }
     }
     previews.removeValue(forKey: id)
     return receipt
@@ -128,14 +158,15 @@ public actor ExternalAgentConnection {
     guard let original = try read(journal.configurationURL),
       let source = String(data: original, encoding: .utf8)
     else { throw ExternalAgentConnectionError.configurationChanged }
-    let result = try await invoke(
-      .object([
-        "operation": .string("revert"), "agent": .string(journal.agent.rawValue),
-        "content": .string(source), "changes": .array(journal.changes),
-        // The target app may rewrite fields Bridge set (Codex Desktop resets `model`); those
-        // now belong to it, so restore only what Bridge still owns.
-        "keepDrifted": .bool(true),
-      ]))
+    var revertRequest: [String: ACPJSONValue] = [
+      "operation": .string("revert"), "agent": .string(journal.agent.rawValue),
+      "content": .string(source), "changes": .array(journal.changes),
+      // The target app may rewrite fields Bridge set (Codex Desktop resets `model`); those
+      // now belong to it, so restore only what Bridge still owns.
+      "keepDrifted": .bool(true),
+    ]
+    if let purpose = journal.purpose { revertRequest["purpose"] = .string(purpose) }
+    let result = try await invoke(.object(revertRequest))
     guard let content = result["content"]?.stringValue else {
       throw ExternalAgentConnectionError.invalidConfiguration
     }
@@ -184,11 +215,12 @@ public actor ExternalAgentConnection {
     guard let original = try read(journal.configurationURL),
       let source = String(data: original, encoding: .utf8)
     else { return false }
-    let result = try await invoke(
-      .object([
-        "operation": .string("revert"), "agent": .string(journal.agent.rawValue),
-        "content": .string(source), "changes": .array(journal.changes),
-      ]))
+    var checkRequest: [String: ACPJSONValue] = [
+      "operation": .string("revert"), "agent": .string(journal.agent.rawValue),
+      "content": .string(source), "changes": .array(journal.changes),
+    ]
+    if let purpose = journal.purpose { checkRequest["purpose"] = .string(purpose) }
+    let result = try await invoke(.object(checkRequest))
     guard try read(journal.configurationURL) == original else {
       throw ExternalAgentConnectionError.configurationChanged
     }
@@ -201,7 +233,13 @@ public actor ExternalAgentConnection {
 
   func compatibility(_ receipt: ExternalAgentConnectionReceipt) throws -> [String: Bool] {
     let journal = try loadJournal(receipt)
+    if let stored = journal.compatibility { return stored }
     var options: [String: Bool] = [:]
+    if journal.agent == .codex,
+      journal.companionURL?.lastPathComponent == "codex_bridge.config.toml"
+    {
+      options["preserveOfficialLogin"] = true
+    }
     for change in journal.changes {
       let path = try Self.path(change["path"] ?? .null)
       let after = change["after"]
@@ -243,6 +281,7 @@ public actor ExternalAgentConnection {
 
   private func prepare(
     agent: ExternalAgentConnectionAgent, configurationURL: URL, purpose: String,
+    compatibility: [String: Bool]?,
     options: ACPJSONValue, companion: CompanionFile? = nil,
     replacing receipt: ExternalAgentConnectionReceipt?
   ) async throws -> ExternalAgentConnectionPreview {
@@ -279,6 +318,27 @@ public actor ExternalAgentConnection {
     guard let next = result["content"]?.stringValue,
       let changes = result["changes"]?.arrayValue
     else { throw ExternalAgentConnectionError.invalidConfiguration }
+    var resolvedCompanion = companion
+    var requireAbsentCompanion = false
+    if let editorCompanion = result["companion"]?.objectValue {
+      guard resolvedCompanion == nil,
+        let filename = editorCompanion["filename"]?.stringValue,
+        !filename.isEmpty, !filename.contains("/"), !filename.contains("\\"),
+        filename != ".", filename != "..", !filename.contains("\0"),
+        let companionContent = editorCompanion["content"]?.stringValue
+      else { throw ExternalAgentConnectionError.invalidConfiguration }
+      let companionURL = configurationURL.deletingLastPathComponent()
+        .appendingPathComponent(filename)
+      let replacingSameCompanion =
+        replacedCompanionURL?.standardizedFileURL == companionURL.standardizedFileURL
+      if !replacingSameCompanion {
+        if FileManager.default.fileExists(atPath: companionURL.path) {
+          throw ExternalAgentConnectionError.editorFailed("owned_name_in_use")
+        }
+        requireAbsentCompanion = true
+      }
+      resolvedCompanion = CompanionFile(url: companionURL, data: Data(companionContent.utf8))
+    }
     try validateCodexPromptCatalog(
       agent: agent, configurationURL: configurationURL, changes: changes)
     let fields: [[String]]
@@ -289,8 +349,10 @@ public actor ExternalAgentConnection {
     }
     let id = UUID()
     previews[id] = Pending(
-      agent: agent, url: configurationURL, previous: previous, next: Data(next.utf8),
-      changes: changes, companion: companion, replacedCompanionURL: replacedCompanionURL)
+      agent: agent, purpose: purpose, compatibility: compatibility,
+      url: configurationURL, previous: previous, next: Data(next.utf8),
+      changes: changes, companion: resolvedCompanion,
+      requireAbsentCompanion: requireAbsentCompanion, replacedCompanionURL: replacedCompanionURL)
     return ExternalAgentConnectionPreview(
       id: id, agent: agent, configurationURL: configurationURL, fields: fields)
   }

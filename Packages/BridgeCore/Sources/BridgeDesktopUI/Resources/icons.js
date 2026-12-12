@@ -1,6 +1,7 @@
 (function (global) {
   "use strict";
   var icons = {
+    "bridge.link": '<path class="bridge-link-line" d="M3.5 12h17" stroke-width="1.35"/><path d="m6.8 6.7-5.1 5.3 5.1 5.3m10.4-10.6 5.1 5.3-5.1 5.3" stroke-width="2.25"/><path class="bridge-link-shield" d="m12 8.9 2.8 1v2.25c0 1.53-1.38 2.7-2.8 3.45-1.42-.75-2.8-1.92-2.8-3.45V9.9Z" stroke-width=".75"/><path class="bridge-link-check" d="m10.74 12 1 1 1.67-1.87" stroke-width=".72"/>',
     "gauge.with.needle": '<path d="M4.2 15a8.2 8.2 0 1 1 15.6 0"/><path d="M12 12.5 15.6 8.4"/><circle cx="12" cy="12.5" r="1.4" fill="currentColor" stroke="none"/><path d="M6.5 18h11"/>',
     "bubble.left.and.text.bubble.right.fill": '<path fill="currentColor" stroke="none" d="M3.5 6.2A3.2 3.2 0 0 1 6.7 3h6.6a3.2 3.2 0 0 1 3.2 3.2v3.6a3.2 3.2 0 0 1-3.2 3.2H9.2l-3.4 2.4a.45.45 0 0 1-.71-.37V13A3.2 3.2 0 0 1 3.5 9.8V6.2Z"/><path fill="currentColor" stroke="none" opacity=".52" d="M18 8.2h.8A2.7 2.7 0 0 1 21.5 11v3.3a2.7 2.7 0 0 1-2.7 2.7h-.9v1.85a.4.4 0 0 1-.64.32L14.7 17H11a2.7 2.7 0 0 1-2.62-2h5.12a4.4 4.4 0 0 0 4.5-4.4V8.2Z"/>',
     "bubble.left.and.bubble.right": '<path d="M3.5 6.5A2.5 2.5 0 0 1 6 4h7a2.5 2.5 0 0 1 2.5 2.5v3.5A2.5 2.5 0 0 1 13 12.5H8.8L5.5 15v-2.5A2.5 2.5 0 0 1 3.5 10z"/><path d="M15.5 9.5H18a2.5 2.5 0 0 1 2.5 2.5v3a2.5 2.5 0 0 1-2.5 2.5h-1v2.2L14 17.5h-3a2.5 2.5 0 0 1-2.3-1.5"/>',

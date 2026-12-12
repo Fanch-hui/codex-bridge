@@ -109,5 +109,30 @@
       slot: slot, list: options.list, draft: draft, projectID: options.projectID, onChange: onChange
     });
   }
-  global.CodexBridgeDesktopDSHComposerView = { create: create, attachments: attachments, localizeEfforts: localizeEfforts };
+  function draftShortcuts(container, input, onInput, available) {
+    var group = S.node("div", "dsh-draft-shortcuts");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "快捷输入");
+    function shortcut(key, label) {
+      var button = S.node("button", "dsh-draft-shortcut");
+      button.type = "button";
+      button.appendChild(S.node("kbd", "", key));
+      button.appendChild(S.node("span", "", label));
+      button.addEventListener("click", function () {
+        if (group.hidden || input.readOnly || input.disabled || input.value || !available()) return;
+        input.focus();
+        input.value = key;
+        input.setSelectionRange(1, 1);
+        onInput();
+      });
+      group.appendChild(button);
+    }
+    shortcut("@", "引用文件或 Agent");
+    shortcut("/", "选择命令");
+    group.hidden = true;
+    container.appendChild(group);
+    return group;
+  }
+
+  global.CodexBridgeDesktopDSHComposerView = { create: create, draftShortcuts: draftShortcuts, attachments: attachments, localizeEfforts: localizeEfforts };
 }(window));

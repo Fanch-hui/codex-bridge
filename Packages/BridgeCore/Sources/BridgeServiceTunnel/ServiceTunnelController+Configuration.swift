@@ -12,21 +12,24 @@ extension ServiceTunnelController {
     guard !isShutdown else { throw ServiceTunnelError.serviceStopped }
     let tunnelID = try TunnelID(validating: rawTunnelID)
     let runtimeKey = try Self.validatedRuntimeKey(rawRuntimeKey)
-    try await persist(tunnelID: tunnelID, runtimeKey: runtimeKey, enabled: true)
-    if self.tunnelID != tunnelID { lastSuccessfulPollAt = nil }
+    let keyChanged = try await persist(tunnelID: tunnelID, runtimeKey: runtimeKey, enabled: true)
+    let configurationChanged = self.tunnelID != tunnelID || keyChanged
     self.tunnelID = tunnelID
     self.enabled = true
-    snapshot = ServiceTunnelSnapshot(
-      configured: true,
-      enabled: true,
-      helperAvailable: factory.helperAvailable(),
-      tunnelID: tunnelID.rawValue,
-      lifecycle: .stopped,
-      acceptsRemoteSubmissions: false,
-      actionRequired: false,
-      httpProxy: httpProxy?.url.absoluteString
-    )
-    try await startConfigured()
+    if configurationChanged {
+      lastSuccessfulPollAt = nil
+      snapshot = ServiceTunnelSnapshot(
+        configured: true,
+        enabled: true,
+        helperAvailable: factory.helperAvailable(),
+        tunnelID: tunnelID.rawValue,
+        lifecycle: .stopped,
+        acceptsRemoteSubmissions: false,
+        actionRequired: false,
+        httpProxy: httpProxy?.url.absoluteString
+      )
+    }
+    try await startConfigured(replacingCurrent: configurationChanged)
     return snapshot
   }
 
@@ -161,7 +164,7 @@ extension ServiceTunnelController {
     tunnelID: TunnelID,
     runtimeKey: Data,
     enabled: Bool
-  ) async throws {
+  ) async throws -> Bool {
     let previousKey = try? secretStore.load(Self.runtimeKeyReference)
     let previousID = try? await settings.string(for: .tunnelID)
     let previousEnabled = try? await settings.string(for: .tunnelEnabled)
@@ -179,6 +182,7 @@ extension ServiceTunnelController {
       try? await settings.set(previousEnabled ?? nil, for: .tunnelEnabled)
       throw ServiceTunnelError.secretStoreUnavailable
     }
+    return previousKey != runtimeKey
   }
 
   func hasRuntimeKey() -> Bool {

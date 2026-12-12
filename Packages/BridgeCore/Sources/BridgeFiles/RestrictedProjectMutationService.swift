@@ -65,6 +65,13 @@ public struct RestrictedProjectMutationService: Sendable {
     return try await gitInspector.changes(root: project.primaryRoot)
   }
 
+  package func changeSummary(
+    projectID: ProjectID, deadline: ContinuousClock.Instant
+  ) async throws -> ProjectChangeSummary {
+    let project = try await requireProject(projectID)
+    return try await gitInspector.changeSummary(root: project.primaryRoot, deadline: deadline)
+  }
+
   func mutationErrors<T>(_ body: () throws -> T) throws -> T {
     do {
       return try body()

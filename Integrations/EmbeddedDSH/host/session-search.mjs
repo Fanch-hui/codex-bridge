@@ -49,6 +49,8 @@ export class SessionSearch {
     for (const row of observations) {
       if (row.status === 'rejected') throw row.reason;
       const snapshot = row.value.title;
+      const knownSeq = titleSeqs.get(row.sessionId);
+      if (knownSeq !== undefined && knownSeq >= (snapshot?.eventSeq ?? -1)) continue;
       titles.set(row.sessionId, snapshot?.title ?? null);
       if (Number.isSafeInteger(snapshot?.eventSeq)) titleSeqs.set(row.sessionId, snapshot.eventSeq);
       else titleSeqs.delete(row.sessionId);

@@ -73,9 +73,8 @@ extension OpenCodeACPProvider {
       guard !modelOption.values.isEmpty else {
         throw AgentRuntimeError.capabilityUnavailable(.modelSelection)
       }
-      let modelIDs = modelOption.values.map(\.value)
       let currentModel = Self.availableCurrentModelID(in: session)
-      if modelIDs.count == 1, currentModel == nil {
+      if modelOption.values.count == 1, currentModel == nil {
         let models = try Self.modelDescriptors(
           from: session.configOptions,
           selectedModelID: nil,
@@ -91,24 +90,31 @@ extension OpenCodeACPProvider {
         return models
       }
 
-      var models = try Self.baseModelDescriptors(from: modelOption, defaultModelID: currentModel)
-      for modelID in modelIDs {
+      var models: [AgentModelDescriptor] = []
+      models.reserveCapacity(modelOption.values.count)
+      let initialEffort = session.configOptions.first { $0.id == "effort" }
+      for value in modelOption.values {
+        try Task.checkCancellation()
+        var descriptor = try Self.modelDescriptor(
+          for: value, defaultModelID: currentModel, reasoningCapabilitiesAvailable: false)
         do {
-          let options = try await connected.setSessionConfigOption(
-            sessionID: session.id,
-            configID: "model",
-            value: modelID
-          )
-          let resolved = try Self.modelDescriptors(
-            from: options,
-            selectedModelID: modelID,
-            defaultModelID: currentModel
-          )
-          guard let descriptor = resolved.first(where: { $0.id == modelID }) else { continue }
-          models = Self.replacingModel(descriptor, in: models)
+          if value.value == currentModel, let initialEffort {
+            descriptor = try Self.modelDescriptor(
+              for: value, effort: initialEffort, defaultModelID: currentModel)
+          } else {
+            let options = try await connected.setSessionConfigOption(
+              sessionID: session.id, configID: "model", value: value.value)
+            let resolved = try Self.modelOption(from: options)
+            if let selected = resolved.values.first(where: { $0.value == value.value }) {
+              descriptor = try Self.modelDescriptor(
+                for: selected, effort: options.first { $0.id == "effort" },
+                defaultModelID: currentModel ?? Self.availableDefaultModelID(in: resolved))
+            }
+          }
         } catch {
-          models = Self.markReasoningUnavailable(for: modelID, in: models)
+          try Task.checkCancellation()
         }
+        models.append(descriptor)
       }
       await Self.cleanupTemporarySession(
         client: connected,
@@ -128,6 +134,7 @@ extension OpenCodeACPProvider {
         await client.shutdown()
       }
       cleanup(runDirectory: runDirectory, probeRoot: probeRoot)
+      try Task.checkCancellation()
       throw Self.runtimeError(for: error)
     }
   }
@@ -181,6 +188,20 @@ extension OpenCodeACPProvider {
     let selected = selectedModelID ?? option.currentValue
     let defaultModel = defaultModelID ?? Self.availableDefaultModelID(in: option)
     let effort = options.first(where: { $0.id == "effort" })
+    return try option.values.map { value in
+      let available = value.value == selected
+      return try modelDescriptor(
+        for: value, effort: available ? effort : nil, defaultModelID: defaultModel,
+        reasoningCapabilitiesAvailable: available)
+    }
+  }
+
+  private static func modelDescriptor(
+    for value: OpenCodeACPConfigValue,
+    effort: OpenCodeACPConfigOption? = nil,
+    defaultModelID: String?,
+    reasoningCapabilitiesAvailable: Bool = true
+  ) throws -> AgentModelDescriptor {
     let supportedEfforts =
       effort?.values
       .map(\.value)
@@ -192,16 +213,14 @@ extension OpenCodeACPProvider {
       else { return nil }
       return current
     }()
-    return try option.values.map { value in
-      try AgentModelDescriptor(
-        id: value.value,
-        displayName: value.name,
-        supportedReasoningEfforts: value.value == selected ? supportedEfforts : [],
-        defaultReasoningEffort: value.value == selected ? defaultEffort : nil,
-        reasoningCapabilitiesAvailable: value.value == selected,
-        isDefaultModel: defaultModel.map { $0 == value.value }
-      )
-    }
+    return try AgentModelDescriptor(
+      id: value.value,
+      displayName: value.name,
+      supportedReasoningEfforts: supportedEfforts,
+      defaultReasoningEffort: defaultEffort,
+      reasoningCapabilitiesAvailable: reasoningCapabilitiesAvailable,
+      isDefaultModel: defaultModelID.map { $0 == value.value }
+    )
   }
 
   private static func modelOption(
@@ -213,50 +232,10 @@ extension OpenCodeACPProvider {
     return option
   }
 
-  private static func baseModelDescriptors(
-    from option: OpenCodeACPConfigOption,
-    defaultModelID: String?
-  ) throws -> [AgentModelDescriptor] {
-    try option.values.map { value in
-      try AgentModelDescriptor(
-        id: value.value,
-        displayName: value.name,
-        reasoningCapabilitiesAvailable: false,
-        isDefaultModel: defaultModelID.map { $0 == value.value }
-      )
-    }
-  }
-
-  private static func replacingModel(
-    _ descriptor: AgentModelDescriptor,
-    in models: [AgentModelDescriptor]
-  ) -> [AgentModelDescriptor] {
-    models.map { $0.id == descriptor.id ? descriptor : $0 }
-  }
-
-  private static func markReasoningUnavailable(
-    for modelID: String,
-    in models: [AgentModelDescriptor]
-  ) -> [AgentModelDescriptor] {
-    models.compactMap {
-      guard $0.id == modelID else { return $0 }
-      return try? AgentModelDescriptor(
-        id: $0.id,
-        displayName: $0.displayName,
-        reasoningCapabilitiesAvailable: false,
-        isDefaultModel: $0.isDefaultModel
-      )
-    }
-  }
-
   static func modelDescriptors(from session: OpenCodeACPSession) throws
     -> [AgentModelDescriptor]
   {
     try modelDescriptors(from: session.configOptions)
-  }
-
-  private static func currentModelID(in session: OpenCodeACPSession) -> String? {
-    session.configOptions.first(where: { $0.id == "model" })?.currentValue
   }
 
   static func availableCurrentModelID(in session: OpenCodeACPSession) -> String? {

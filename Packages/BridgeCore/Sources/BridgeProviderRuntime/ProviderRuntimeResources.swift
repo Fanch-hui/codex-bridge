@@ -33,7 +33,7 @@ public struct ProviderRuntimeResources: Sendable {
       "provider/community/cli.mjs", "provider/community/catalog.json",
     ]
     let snapshots = try paths.map {
-      try runtime.snapshotFile(relativePath: $0, requiresExecutable: $0 == executable)
+      try runtime.snapshotProviderFile(relativePath: $0, requiresExecutable: $0 == executable)
     }
     return Self(
       root: runtime.root, node: URL(fileURLWithPath: runtime.node.canonicalPath),

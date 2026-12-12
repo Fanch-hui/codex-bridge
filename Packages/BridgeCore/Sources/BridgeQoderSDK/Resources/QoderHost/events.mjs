@@ -40,6 +40,7 @@ export class MessageProjection {
       mode: 'delta', text, final: false });
   }
   assistant(value) {
+    if (value.isVisibleInTranscriptOnly === true) return;
     requireValue(Array.isArray(value.message?.content), 'invalid_assistant_message');
     const parent = value.parent_tool_use_id ?? 'main';
     const root = identifier(value.message.id ?? this.streams.get(parent) ?? value.uuid, 180);

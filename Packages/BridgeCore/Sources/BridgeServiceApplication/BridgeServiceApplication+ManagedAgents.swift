@@ -223,7 +223,10 @@ extension BridgeServiceApplication {
   ) async throws -> [ServiceAgentModelListItem] {
     try Self.checkDeadline(deadline)
     let registry = try requiredAgentRegistry()
-    guard var installation = try await registry.installation(id: installationID) else {
+    guard
+      var installation = try await registry.installation(
+        id: installationID, includeRuntimeArtifacts: false)
+    else {
       throw BridgeMCPQueryError.unavailable
     }
     if !installation.capabilities.effective.contains(.modelSelection),
@@ -267,7 +270,7 @@ extension BridgeServiceApplication {
     if installation.providerID == .deepSeekHarness {
       try await reconcileDeepSeekHarnessModelDefaults(models: models, deadline: deadline)
     }
-    Task { [weak self] in await self?.drainQueuedTasks() }
+    requestQueuedTaskDrain()
     return models.map {
       ServiceAgentModelListItem(
         modelID: $0.id,
@@ -297,17 +300,20 @@ extension BridgeServiceApplication {
         record: validatedRecord, projectRoot: projectRoot, selectedModelID: selectedModelID,
         requireSelectedModel: requireSelectedModel, runtimeBinding: runtimeBinding)
     }
-    guard try await registry.installation(id: installationID) != nil else {
+    do {
+      return try await registry.models(
+        installationID: installationID,
+        projectRoot: projectRoot,
+        selectedModelID: selectedModelID,
+        forceRefresh: forceRefresh,
+        requireSelectedModel: requireSelectedModel,
+        runtimeBinding: runtimeBinding
+      )
+    } catch ServiceStoreError.unknownAgentInstallation(let missingID)
+      where missingID == installationID
+    {
       throw BridgeMCPQueryError.unavailable
     }
-    return try await registry.models(
-      installationID: installationID,
-      projectRoot: projectRoot,
-      selectedModelID: selectedModelID,
-      forceRefresh: forceRefresh,
-      requireSelectedModel: requireSelectedModel,
-      runtimeBinding: runtimeBinding
-    )
   }
 
   private func agentModelProjectRoot(

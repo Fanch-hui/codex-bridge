@@ -28,6 +28,7 @@ public struct DeepSeekHarnessACPRuntimeLayout: Equatable, Sendable {
       let candidates = [
         root.appendingPathComponent(
           "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/types/config.d.ts"),
+        root.appendingPathComponent("node_modules/@deepseek-ai/dsh-llm-deepseek/src/config.ts"),
         root.appendingPathComponent("packages/llm/llm-deepseek/src/config.ts"),
       ]
       if candidates.contains(where: { url in
@@ -72,12 +73,17 @@ public struct DeepSeekHarnessACPRuntimeLayout: Equatable, Sendable {
       archive.entry(desktopEntry) != nil,
       FileManager.default.isExecutableFile(atPath: pair.runtime)
     else { return nil }
+    let desktopMessagesSchemaPaths = [
+      "dsh/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/types/config.d.ts",
+      "dsh/node_modules/@deepseek-ai/dsh-llm-deepseek/src/config.ts",
+    ]
+    let usesMessagesProvider = desktopMessagesSchemaPaths.contains {
+      (try? archive.data($0)).map(messagesSchema) ?? false
+    }
     return Self(
       kind: .desktopElectron, runtimePath: pair.runtime,
       entryPath: pair.archive + "/" + desktopEntry, archivePath: pair.archive,
-      usesMessagesProvider: (try? archive.data(
-        "dsh/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/types/config.d.ts"))
-        .map(messagesSchema) ?? false)
+      usesMessagesProvider: usesMessagesProvider)
   }
 
   private static let desktopEntry = "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"

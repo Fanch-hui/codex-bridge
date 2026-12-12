@@ -37,11 +37,11 @@ func (c *BridgeConverter) Begin(id string) error {
 		w := newSSEWriter(r.writer)
 		switch r.from {
 		case provider.Chat:
-			r.encoder = &chatEncoder{w: w, model: r.request.Model, includeUsage: r.includeUsage}
+			r.encoder = &chatEncoder{w: w, model: r.model, includeUsage: r.includeUsage}
 		case provider.Responses:
-			r.encoder = &responsesEncoder{w: w, model: r.request.Model, named: r.request.Namespaced, requestFields: r.responseFields, reasoningScope: r.reasoningScope}
+			r.encoder = &responsesEncoder{w: w, model: r.model, named: r.namedTools, requestFields: r.responseFields, reasoningScope: r.reasoningScope}
 		case provider.Anthropic:
-			r.encoder = &anthropicEncoder{w: w, model: r.request.Model}
+			r.encoder = &anthropicEncoder{w: w, model: r.model}
 		}
 	}
 	return nil
@@ -66,7 +66,7 @@ func (r *bridgeRequest) feedEvent() error {
 			r.failure = ev.Text
 		}
 		if r.stream {
-			if encoder, ok := r.encoder.(*anthropicEncoder); ok {
+			if encoder, ok := r.encoder.(*anthropicEncoder); ok && !encoder.started {
 				encoder.usage = r.anthropicUsage()
 			}
 			r.encoder.event(ev)
@@ -189,25 +189,29 @@ func (c *BridgeConverter) Chunk(id string, data []byte) ([]byte, bool, error) {
 	for len(data) > 0 {
 		i := bytes.IndexByte(data, '\n')
 		if i < 0 {
+			i = len(data)
+		}
+		if i > maxEventBytes-len(r.line) {
+			delete(c.requests, id)
+			return nil, false, errors.New("line exceeds limit")
+		}
+		if i == len(data) {
 			r.line = append(r.line, data...)
 			break
 		}
-		r.line = append(r.line, data[:i]...)
-		data = data[i+1:]
-		if len(r.line) > maxEventBytes {
-			return nil, false, errors.New("line exceeds limit")
+		line := data[:i]
+		if len(r.line) > 0 {
+			line = append(r.line, line...)
+			r.line = nil
 		}
-		if err := r.feedLine(r.line); err != nil {
+		data = data[i+1:]
+		if err := r.feedLine(line); err != nil {
 			delete(c.requests, id)
 			return nil, false, err
 		}
-		r.line = nil
 		if r.failed {
 			break
 		}
-	}
-	if len(r.line) > maxEventBytes {
-		return nil, false, errors.New("line exceeds limit")
 	}
 	if r.stream {
 		return r.writer.take(), r.failed, nil
@@ -250,13 +254,13 @@ func (c *BridgeConverter) Finish(id string) ([]byte, error) {
 	result := r.collector.finish()
 	switch r.from {
 	case provider.Chat:
-		response := renderChat(result, r.request.Model)
+		response := renderChat(result, r.model)
 		if !r.usageInput || !r.usageOutput {
 			response = withFields(response, map[string]any{"usage": nil})
 		}
 		return response, nil
 	case provider.Responses:
-		response := renderResponses(result, r.request.Model, r.request.Namespaced, r.reasoningScope)
+		response := renderResponses(result, r.model, r.namedTools, r.reasoningScope)
 		fields := map[string]any{}
 		for key, value := range r.responseFields {
 			fields[key] = value
@@ -269,7 +273,7 @@ func (c *BridgeConverter) Finish(id string) ([]byte, error) {
 		}
 		return response, nil
 	case provider.Anthropic:
-		return withFields(renderAnthropic(result, r.request.Model), map[string]any{"usage": r.anthropicUsage()}), nil
+		return withFields(renderAnthropic(result, r.model), map[string]any{"usage": r.anthropicUsage()}), nil
 	}
 	return nil, errors.New("unsupported protocol")
 }

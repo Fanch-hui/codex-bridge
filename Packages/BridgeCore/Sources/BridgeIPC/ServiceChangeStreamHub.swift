@@ -9,6 +9,8 @@ final class ServiceChangeStreamHub: @unchecked Sendable {
   private let lock = NSLock()
   private var continuations: [UUID: AsyncStream<Void>.Continuation] = [:]
 
+  deinit { clear() }
+
   func subscribe() -> AsyncStream<Void> {
     let id = UUID()
     let pair = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -46,5 +48,8 @@ final class ServiceChangeStreamHub: @unchecked Sendable {
 }
 
 extension BridgeServiceClient {
-  public func serviceChanges() -> AsyncStream<Void> { serviceChangeHub.subscribe() }
+  public func serviceChanges() -> AsyncStream<Void> {
+    if invalidated { return AsyncStream { $0.finish() } }
+    return serviceChangeHub.subscribe()
+  }
 }

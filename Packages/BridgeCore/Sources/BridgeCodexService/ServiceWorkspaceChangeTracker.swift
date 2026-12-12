@@ -1,4 +1,5 @@
 import BridgeAgentCore
+import BridgeSecurity
 import Foundation
 
 /// Captures bounded file metadata so provider runs can report writes even when
@@ -10,6 +11,16 @@ struct ServiceWorkspaceChangeTracker: Sendable {
   }
 
   private static let maximumFiles = 20_000
+  #if os(Windows)
+    // Windows Foundation can trap reading the resource size of a file above
+    // Int32.max. Use native metadata and disable Foundation's prefetch.
+    private static let snapshotKeys: Set<URLResourceKey> = []
+  #else
+    private static let snapshotKeys: Set<URLResourceKey> = [
+      .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
+      .contentModificationDateKey,
+    ]
+  #endif
   private let root: String
   private let baseline: [String: FileStamp]
 
@@ -32,10 +43,7 @@ struct ServiceWorkspaceChangeTracker: Sendable {
       isDirectory.boolValue,
       let enumerator = FileManager.default.enumerator(
         at: rootURL,
-        includingPropertiesForKeys: [
-          .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
-          .contentModificationDateKey,
-        ],
+        includingPropertiesForKeys: Array(snapshotKeys),
         options: []
       )
     else {
@@ -49,24 +57,31 @@ struct ServiceWorkspaceChangeTracker: Sendable {
         enumerator.skipDescendants()
         continue
       }
-      guard
-        let values = try? fileURL.resourceValues(forKeys: [
-          .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
-          .contentModificationDateKey,
-        ])
-      else {
-        continue
-      }
-      guard values.isSymbolicLink != true, values.isRegularFile == true else { continue }
+      guard let stamp = fileStamp(at: fileURL) else { continue }
       guard result.count < maximumFiles else { return nil }
-      let byteCount = UInt64(max(0, values.fileSize ?? 0))
-      let modificationTime = values.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
-      result[relative] = FileStamp(
-        byteCount: byteCount,
-        modificationTime: modificationTime
-      )
+      result[relative] = stamp
     }
     return result
+  }
+
+  private static func fileStamp(at url: URL) -> FileStamp? {
+    #if os(Windows)
+      guard let metadata = try? FileSystemEntryMetadata(at: url), metadata.isRegularFile else {
+        return nil
+      }
+      return FileStamp(
+        byteCount: UInt64(max(0, metadata.fileSize ?? 0)),
+        modificationTime: metadata.modificationDate.timeIntervalSinceReferenceDate)
+    #else
+      guard let values = try? url.resourceValues(forKeys: snapshotKeys),
+        values.isSymbolicLink != true, values.isRegularFile == true
+      else {
+        return nil
+      }
+      return FileStamp(
+        byteCount: UInt64(max(0, values.fileSize ?? 0)),
+        modificationTime: values.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0)
+    #endif
   }
 
   private static func relativePath(_ fileURL: URL, root: URL) -> String? {

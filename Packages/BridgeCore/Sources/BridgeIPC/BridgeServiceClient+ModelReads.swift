@@ -7,7 +7,7 @@ struct ModelReadWaiter {
 
 extension BridgeServiceClient {
   func performModelRead<Response: Decodable>(
-    _ data: Data, requestID: String
+    _ data: Data, requestID: String, request: IPCClientRequestMetadata
   ) async throws -> Response {
     try await acquireModelRead()
     defer { releaseModelRead() }
@@ -16,7 +16,7 @@ extension BridgeServiceClient {
       try Task.checkCancellation()
       guard !invalidated else { throw BridgeServiceClientError.unavailable }
       do {
-        let response = try await perform(data)
+        let response = try await perform(data, request: request)
         return try BridgeServiceIPCCodec.decodeResponse(
           Response.self, data: response, requestID: requestID)
       } catch BridgeServiceIPCCodecError.remoteError(let failure)

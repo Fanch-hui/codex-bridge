@@ -16,14 +16,14 @@ import { patchGatewayPiAi, patchGatewaySiwc, patchGatewayZcode } from './embedde
 import { patchContextCompaction, patchContextAgentLoop } from './patch-embedded-dsh-context.mjs';
 import { buildProviderRuntime } from './build-provider-runtime.mjs';
 
-const version = '24.11.1';
+const version = '24.24.0';
 const hashes = {
-  'darwin-arm64': 'b05aa3a66efe680023f930bd5af3fdbbd542794da5644ca2ad711d68cbd4dc35',
-  'darwin-x64': '096081b6d6fcdd3f5ba0f5f1d44a47e83037ad2e78eada26671c252fe64dd111',
-  'linux-arm64': '0dc93ec5c798b0d347f068db6d205d03dea9a71765e6a53922b682b91265d71f',
-  'linux-x64': '58a5ff5cc8f2200e458bea22e329d5c1994aa1b111d499ca46ec2411d58239ca',
-  'windows-arm64': 'ce9ee4e547ebdff355beb48e309b166c24df6be0291c9eaf103ce15f3de9e5b4',
-  'windows-x64': '5355ae6d7c49eddcfde7d34ac3486820600a831bf81dc3bdca5c8db6a9bb0e76'
+  'darwin-arm64': 'a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14',
+  'darwin-x64': '584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272',
+  'linux-arm64': 'b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8',
+  'linux-x64': 'dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937',
+  'windows-arm64': 'e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f',
+  'windows-x64': '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
 };
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const source = join(root, 'Integrations', 'EmbeddedDSH');
@@ -68,7 +68,6 @@ try {
     'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--userconfig', npmConfig,
     '--globalconfig', globalNpmConfig, '--os', platform === 'windows' ? 'win32' : platform, '--cpu', architecture
   ], stage);
-  await patchIdentity(join(stage, 'node_modules', 'dsh-plugin-chatgpt-siwc', 'lib', 'auth', 'index.js'));
   await patchSiwc(join(stage, 'node_modules', 'dsh-plugin-chatgpt-siwc'));
   await patchGatewaySiwc(join(stage, 'node_modules', 'dsh-plugin-chatgpt-siwc', 'lib', 'provider', 'request.js'));
   await patchGatewayPiAi(join(stage, 'node_modules', '@deepseek-ai', 'dsh-llm-pi-ai', 'lib', 'index.js'));
@@ -165,12 +164,6 @@ async function digest(path) {
   const hash = createHash('sha256');
   for await (const data of createReadStream(path)) hash.update(data);
   return hash.digest('hex');
-}
-async function patchIdentity(path) {
-  const text = await readFile(path, 'utf8');
-  const old = "url.searchParams.set('agent_name_hint', 'DSH ChatGPT SIWC');";
-  if (text.split(old).length !== 2) throw new Error('SIWC identity patch does not match pinned source');
-  await writeFile(path, text.replace(old, "url.searchParams.set('agent_name_hint', 'Codex Bridge');"));
 }
 async function inventory(rootPath, dir, manifest) {
   const canonicalRoot = await realpath(rootPath);

@@ -113,10 +113,8 @@ extension ModelGatewayHTTPHandler {
     } else {
       upstreamAuth = nil
     }
-    let bytes =
-      input.bytes.getBytes(at: input.bytes.readerIndex, length: input.bytes.readableBytes) ?? []
     return ModelGatewayRequest(
       method: input.head.method.rawValue, path: input.path, query: input.query, headers: headers,
-      body: Data(bytes), client: input.client, upstreamAuth: upstreamAuth)
+      body: input.bytes, client: input.client, upstreamAuth: upstreamAuth)
   }
 }

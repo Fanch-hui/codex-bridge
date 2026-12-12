@@ -70,8 +70,14 @@ extension MCPSessionRegistry {
     do {
       let createdServer = try await statelessServerFactory(clientID)
       server = createdServer
+      guard !isStopped, !Task.isCancelled, isAdmissionCurrent(admissionToken, for: clientID)
+      else {
+        await createdServer.stop()
+        return .error(statusCode: 503, .internalError("MCP client unavailable"))
+      }
       try await createdServer.start(transport: transport)
-      guard isAdmissionCurrent(admissionToken, for: clientID) else {
+      guard !isStopped, !Task.isCancelled, isAdmissionCurrent(admissionToken, for: clientID)
+      else {
         await createdServer.stop()
         return .error(statusCode: 503, .internalError("MCP client unavailable"))
       }

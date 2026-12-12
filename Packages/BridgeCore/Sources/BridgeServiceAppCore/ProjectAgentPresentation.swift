@@ -4,6 +4,15 @@ import BridgeMCP
 /// Platform-neutral rows and details for the Windows project and Agent
 /// management surfaces. Mutations remain owned by BridgeServiceClient.
 public enum ProjectAgentPresentation {
+  /// A persisted ready operation on first load is a baseline, not a new installation.
+  package static func completedSetups(
+    from previous: [IPCAgentSetupState], to current: [IPCAgentSetupState]
+  ) -> [IPCAgentSetupState] {
+    let unfinished = Set(previous.lazy.filter { $0.state != "ready" }.map(\.operationID))
+    guard !unfinished.isEmpty else { return [] }
+    return current.filter { $0.state == "ready" && unfinished.contains($0.operationID) }
+  }
+
   public static func workbenchProjectIssue(_ snapshot: IPCProjectListResponse) -> String? {
     snapshot.projects.isEmpty ? "后台未返回任何项目，默认工作区暂不可用。" : nil
   }

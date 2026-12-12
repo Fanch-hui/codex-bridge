@@ -76,16 +76,20 @@ extension BridgeServiceAppModel {
     defer { agentSetupRefreshInFlight = false }
     do {
       let values = try await client.agentSetups()
-      guard generation == agentSetupRequestGeneration else { return }
-      for value in values { await applyAgentSetup(value, client: client) }
-      guard generation == agentSetupRequestGeneration else { return }
-      if agentSetupOperations != values { agentSetupOperations = values }
+      guard generation == agentSetupRequestGeneration, agentSetupOperations != values else {
+        return
+      }
+      let completed = ProjectAgentPresentation.completedSetups(
+        from: agentSetupOperations, to: values)
+      agentSetupOperations = values
+      await refreshCompletedSetups(completed, client: client)
     } catch { errorMessage = Self.message(error) }
   }
 
   private func applyAgentSetup(
     _ value: IPCAgentSetupState, client: any BridgeServiceClientProtocol
   ) async {
+    agentSetupRequestGeneration &+= 1
     let previous = agentSetupOperations.first { $0.operationID == value.operationID }
     if let index = agentSetupOperations.firstIndex(where: { $0.operationID == value.operationID }) {
       if agentSetupOperations[index] != value { agentSetupOperations[index] = value }
@@ -96,7 +100,22 @@ extension BridgeServiceAppModel {
     // sees them as "ready" without any local baseline. Only a state change observed here counts
     // as a completion that justifies re-reading that Agent's model catalog.
     guard value.state == "ready", let previous, previous.state != "ready" else { return }
-    if let catalog = try? await client.agentCatalog() { applyAgentCatalogSnapshot(catalog) }
-    refreshAgentModelCatalog(installationID: value.installationID, providerID: value.providerID)
+    await refreshCompletedSetups([value], client: client)
+  }
+
+  private func refreshCompletedSetups(
+    _ completed: [IPCAgentSetupState], client: any BridgeServiceClientProtocol
+  ) async {
+    guard !completed.isEmpty else { return }
+    let generation = agentSetupRequestGeneration
+    do {
+      let catalog = try await client.agentCatalog()
+      if generation == agentSetupRequestGeneration { applyAgentCatalogSnapshot(catalog) }
+    } catch {
+      if generation == agentSetupRequestGeneration { errorMessage = Self.message(error) }
+    }
+    for value in completed where agentSetupOperations.contains(value) {
+      refreshAgentModelCatalog(installationID: value.installationID, providerID: value.providerID)
+    }
   }
 }

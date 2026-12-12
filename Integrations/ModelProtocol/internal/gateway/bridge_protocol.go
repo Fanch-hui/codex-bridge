@@ -25,7 +25,8 @@ type bridgeEncoder interface {
 
 type bridgeRequest struct {
 	from, to        provider.Protocol
-	request         *Request
+	model           string
+	namedTools      map[string]nsTool
 	stream          bool
 	plugin          bool
 	reasoningScope  string
@@ -82,7 +83,8 @@ func (c *BridgeConverter) Translate(id, from, to, model, host string, body []byt
 	if len(c.requests) >= 40 {
 		return nil, false, errors.New("too many active requests")
 	}
-	if len(body) > maxEventBytes || !json.Valid(body) {
+	var fields map[string]json.RawMessage
+	if len(body) > maxEventBytes || json.Unmarshal(body, &fields) != nil || fields == nil {
 		return nil, false, errors.New("invalid request body")
 	}
 	f, err := bridgeProtocol(from)
@@ -112,10 +114,6 @@ func (c *BridgeConverter) Translate(id, from, to, model, host string, body []byt
 		return nil, false, errors.New("image without URL cannot be translated")
 	}
 	if f == provider.Responses {
-		var fields map[string]json.RawMessage
-		if err = json.Unmarshal(body, &fields); err != nil {
-			return nil, false, err
-		}
 		for _, key := range []string{"previous_response_id", "conversation"} {
 			if value := bytes.TrimSpace(fields[key]); len(value) > 0 && !bytes.Equal(value, []byte("null")) && !bytes.Equal(value, []byte(`""`)) {
 				return nil, false, fmt.Errorf("%s cannot be translated without complete conversation history", key)
@@ -146,10 +144,10 @@ func (c *BridgeConverter) Translate(id, from, to, model, host string, body []byt
 	if err != nil {
 		return nil, false, err
 	}
-	if err = validateBridgeOptions(f, body, req); err != nil {
+	if err = validateBridgeOptions(f, fields, req); err != nil {
 		return nil, false, err
 	}
-	if err = validateBridgeSemantics(f, t, body, req, model); err != nil {
+	if err = validateBridgeSemantics(f, t, body, fields, req, model); err != nil {
 		return nil, false, err
 	}
 	if msg := unportableVideo(t, req); msg != "" {
@@ -214,7 +212,9 @@ func (c *BridgeConverter) Translate(id, from, to, model, host string, body []byt
 			out = withFields(out, map[string]any{"speed": "fast"})
 		}
 	}
-	r := &bridgeRequest{from: f, to: t, request: req, stream: stream, plugin: plugin, reasoningScope: reasoningScope}
+	r := &bridgeRequest{
+		from: f, to: t, model: req.Model, namedTools: req.Namespaced, stream: stream, plugin: plugin, reasoningScope: reasoningScope,
+	}
 	if f == provider.Chat {
 		var options struct {
 			StreamOptions struct {
@@ -227,10 +227,6 @@ func (c *BridgeConverter) Translate(id, from, to, model, host string, body []byt
 		r.includeUsage = options.StreamOptions.IncludeUsage
 	}
 	if f == provider.Responses {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(body, &fields); err != nil {
-			return nil, false, err
-		}
 		r.responseFields = map[string]json.RawMessage{}
 		for _, key := range []string{"parallel_tool_calls", "tool_choice", "tools"} {
 			if value := sentRaw(fields[key]); len(value) > 0 {
@@ -243,7 +239,9 @@ func (c *BridgeConverter) Translate(id, from, to, model, host string, body []byt
 }
 
 func validateResponsesTools(body []byte) error {
-	var request rRequest
+	var request struct {
+		Tools []rTool `json:"tools"`
+	}
 	if err := json.Unmarshal(liftAdditionalTools(body), &request); err != nil {
 		return err
 	}
@@ -278,11 +276,7 @@ func validateResponsesTools(body []byte) error {
 	return validate(request.Tools, false)
 }
 
-func validateBridgeOptions(from provider.Protocol, body []byte, req *Request) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
-		return err
-	}
+func validateBridgeOptions(from provider.Protocol, fields map[string]json.RawMessage, req *Request) error {
 	if len(sentRaw(fields["tool_choice"])) > 0 && req.ToolChoice == "" {
 		return errors.New("tool choice cannot be translated")
 	}

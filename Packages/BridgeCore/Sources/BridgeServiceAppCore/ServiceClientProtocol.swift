@@ -26,6 +26,9 @@ public protocol BridgeServiceClientProtocol: BridgeTaskConversationClient, Senda
   func cancelAppUpdate() async throws
   func projects() async throws -> [MCPProjectSummary]
   func projectList() async throws -> IPCProjectListResponse
+  func projectProgressList() async throws -> IPCProjectProgressListResponse
+  func projectProgress(projectID: String) async throws -> BridgeProjectProgressDetail
+  func updateProjectPlan(_ request: IPCProjectPlanUpdateRequest) async throws -> MCPProjectPlan
   func registerProject(_ request: IPCProjectRegistrationRequest) async throws -> MCPProjectDetail
   func confirmProjectRootChange(_ request: IPCProjectRootChangeRequest) async throws
   func projectCommands(projectID: String) async throws -> MCPProjectDetail
@@ -231,6 +234,20 @@ extension BridgeServiceClient: BridgeServiceClientProtocol {
 }
 
 extension BridgeServiceClientProtocol {
+  public func projectProgressList() async throws -> IPCProjectProgressListResponse {
+    throw BridgeServiceClientError.serviceRestartRequired
+  }
+
+  public func projectProgress(projectID: String) async throws -> BridgeProjectProgressDetail {
+    throw BridgeServiceClientError.serviceRestartRequired
+  }
+
+  public func updateProjectPlan(_ request: IPCProjectPlanUpdateRequest) async throws
+    -> MCPProjectPlan
+  {
+    throw BridgeServiceClientError.serviceRestartRequired
+  }
+
   public func confirmProjectRootChange(_ request: IPCProjectRootChangeRequest) async throws {
     throw BridgeServiceClientError.serviceRestartRequired
   }

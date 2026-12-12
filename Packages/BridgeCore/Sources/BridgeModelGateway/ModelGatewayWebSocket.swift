@@ -145,9 +145,7 @@ extension ModelGatewayHTTPHandler {
     }
     return .authenticated(
       makeRequest(
-        Request(
-          head: head, path: "/v1/responses", query: nil, client: client,
-          bytes: channel.allocator.buffer(capacity: 0))))
+        Request(head: head, path: "/v1/responses", query: nil, client: client)))
   }
 }
 

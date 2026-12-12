@@ -1135,6 +1135,8 @@ type responsesDecoder struct {
 	giving  *rCall
 
 	addedID map[int]string
+	given   map[string]bool
+	thought bool
 }
 
 type rCall struct {
@@ -1270,6 +1272,22 @@ func pickArgs(streamed, done string) string {
 	}
 }
 
+func (d *responsesDecoder) noteGiven(it rItem) {
+	if d.given == nil {
+		d.given = map[string]bool{}
+	}
+	if it.ID != "" {
+		d.given["id:"+it.ID] = true
+	}
+	if it.CallID != "" {
+		d.given["call:"+it.CallID] = true
+	}
+}
+
+func (d *responsesDecoder) wasGiven(it rItem) bool {
+	return it.ID != "" && d.given["id:"+it.ID] || it.CallID != "" && d.given["call:"+it.CallID]
+}
+
 func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	var ev struct {
 		Type  string `json:"type"`
@@ -1325,10 +1343,11 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				return nil
 			}
 			d.called, d.calling = true, true
+			d.noteGiven(ev.Item)
 			emit(Event{Kind: KToolStart, ID: ev.Item.CallID, Name: ev.Item.Name})
 		}
 		if ev.Item.Type == "reasoning" {
-
+			d.thought = false
 			emit(Event{Kind: KThinkStart, ID: ev.Item.ID})
 			if d.addedID == nil {
 				d.addedID = map[int]string{}
@@ -1340,8 +1359,16 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.output_text.delta":
 		d.endCall(emit)
 		emit(Event{Kind: KText, Text: ev.Delta})
+	case "response.reasoning_summary_part.added":
+		if d.thought {
+			d.thought = false
+			emit(Event{Kind: KThink, Text: "\n\n"})
+		}
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 		d.endCall(emit)
+		if ev.Type == "response.reasoning_summary_text.delta" && ev.Delta != "" {
+			d.thought = true
+		}
 		emit(Event{Kind: KThink, Text: ev.Delta})
 	case "response.function_call_arguments.delta":
 		if d.giving == nil {
@@ -1379,6 +1406,16 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 					}
 					return d.give(c, emit)
 				}
+			}
+			if !d.calling && d.giving == nil {
+				if d.wasGiven(ev.Item) || ev.Item.Name == "" {
+					return nil
+				}
+				d.called = true
+				d.noteGiven(ev.Item)
+				emit(Event{Kind: KToolStart, ID: ev.Item.CallID, Name: ev.Item.Name})
+				emit(Event{Kind: KToolArgs, Text: cmp.Or(string(ev.Item.Arguments), "{}")})
+				return d.giveWaiting(false, emit)
 			}
 			if ev.Item.Arguments != "" {
 				d.full = string(ev.Item.Arguments)

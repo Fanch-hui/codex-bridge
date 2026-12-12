@@ -65,18 +65,23 @@
     public func writeFrame(
       kind: UInt8, payload: Data, register: () throws -> Void = {}
     ) throws {
-      guard payload.count <= ServiceFrameKind.maximumPayloadBytes(for: kind) else {
-        throw LinuxSocketError.invalidFrame
-      }
+      try writeFrame(kind: kind, payload: payload, tag: nil, register: register)
+    }
+
+    func writeFrame(
+      kind: UInt8, payload: Data, tag: UInt64?, register: () throws -> Void
+    ) throws {
       writeLock.lock()
       defer { writeLock.unlock() }
+      let frame: Data
+      do {
+        frame = try ServiceWireFrame.encode(kind: kind, payload: payload, tag: tag)
+      } catch {
+        throw LinuxSocketError.invalidFrame
+      }
       try beginTransfer()
       defer { endTransfer() }
       try register()
-      var frame = Data([kind])
-      var length = UInt32(payload.count).littleEndian
-      withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
-      frame.append(payload)
       try frame.withUnsafeBytes { bytes in
         var offset = 0
         while offset < bytes.count {

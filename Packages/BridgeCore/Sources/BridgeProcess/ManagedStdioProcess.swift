@@ -16,20 +16,21 @@ public final class ManagedStdioProcess: @unchecked Sendable {
   private let standardOutputHandle: FileHandle
   private let standardErrorHandle: FileHandle?
   private let standardInputHandle: FileHandle
-  private let standardOutputSink: OutputHandler
-  private let standardErrorSink: OutputHandler
   private let ownershipRecord: ManagedProcessOwnershipRecord?
   private let lock = NSLock()
   private let inputLock = NSLock()
-  private let outputLock = NSLock()
   private var terminationStorage: ManagedProcessTermination?
   private var identityStorage: ManagedProcessIdentity?
   private var inputClosed = false
-  private var handlesClosed = false
   #if os(Windows)
+    private let windowsOutput: ManagedWindowsProcessOutput
     private var windowsProcessHandle: HANDLE?
     private var windowsProcessJob: ManagedWindowsProcessJob?
   #else
+    private let standardOutputSink: OutputHandler
+    private let standardErrorSink: OutputHandler
+    private let outputLock = NSLock()
+    private var handlesClosed = false
     private let posixProcessGroup: ManagedPOSIXProcessGroup
   #endif
 
@@ -74,9 +75,6 @@ public final class ManagedStdioProcess: @unchecked Sendable {
     }
 
     #if os(Windows)
-      standardOutputSink = onStandardOutput
-      standardErrorSink = onStandardError
-
       let inputPipe = Pipe()
       let outputPipe = Pipe()
       let errorPipe = mergeStandardError ? nil : Pipe()
@@ -129,6 +127,9 @@ public final class ManagedStdioProcess: @unchecked Sendable {
       standardInputHandle = inputPipe.fileHandleForWriting
       standardOutputHandle = outputPipe.fileHandleForReading
       standardErrorHandle = errorPipe?.fileHandleForReading
+      windowsOutput = ManagedWindowsProcessOutput(
+        stdout: standardOutputHandle, stderr: standardErrorHandle,
+        onStdout: onStandardOutput, onStderr: onStandardError, readOutput: readOutput)
       windowsProcessHandle = launched.handle
       windowsProcessJob = launched.job
       identityStorage = Self.identity(of: pid)
@@ -214,16 +215,18 @@ public final class ManagedStdioProcess: @unchecked Sendable {
       posixProcessGroup = ManagedPOSIXProcessGroup(pid: processID, identity: identityStorage)
     #endif
 
-    if readOutput {
-      standardOutputHandle.readabilityHandler = { [weak self] handle in
-        guard let self else { return }
-        consumeAvailableData(handle, sink: standardOutputSink)
+    #if !os(Windows)
+      if readOutput {
+        standardOutputHandle.readabilityHandler = { [weak self] handle in
+          guard let self else { return }
+          consumeAvailableData(handle, sink: standardOutputSink)
+        }
+        standardErrorHandle?.readabilityHandler = { [weak self] handle in
+          guard let self else { return }
+          consumeAvailableData(handle, sink: standardErrorSink)
+        }
       }
-      standardErrorHandle?.readabilityHandler = { [weak self] handle in
-        guard let self else { return }
-        consumeAvailableData(handle, sink: standardErrorSink)
-      }
-    }
+    #endif
   }
 
   /// Returns the parent-side standard input handle for a caller that owns a
@@ -238,6 +241,9 @@ public final class ManagedStdioProcess: @unchecked Sendable {
   public var standardErrorFileHandle: FileHandle? { standardErrorHandle }
 
   public func writeStdin(_ data: Data) throws {
+    #if os(Windows)
+      windowsOutput.prepareForInput()
+    #endif
     inputLock.lock()
     defer { inputLock.unlock() }
     guard !inputClosed else { throw ManagedProcessError.stdinUnavailable }
@@ -253,6 +259,9 @@ public final class ManagedStdioProcess: @unchecked Sendable {
   }
 
   public func writeStdin(_ data: Data, timeout: Duration) throws {
+    #if os(Windows)
+      windowsOutput.prepareForInput()
+    #endif
     inputLock.lock()
     defer { inputLock.unlock() }
     guard !inputClosed else { throw ManagedProcessError.stdinUnavailable }
@@ -467,36 +476,32 @@ public final class ManagedStdioProcess: @unchecked Sendable {
     lock.unlock()
     guard hasTerminated else { return }
 
-    outputLock.lock()
-    guard !handlesClosed else {
+    #if os(Windows)
+      windowsOutput.drain(timeout: timeout)
+    #else
+      outputLock.lock()
+      guard !handlesClosed else {
+        outputLock.unlock()
+        return
+      }
+      standardOutputHandle.readabilityHandler = nil
+      standardErrorHandle?.readabilityHandler = nil
       outputLock.unlock()
-      return
-    }
-    standardOutputHandle.readabilityHandler = nil
-    standardErrorHandle?.readabilityHandler = nil
-    outputLock.unlock()
 
-    let deadline = ContinuousClock.now.advanced(by: timeout)
-    drain(standardOutputHandle, sink: standardOutputSink, until: deadline)
-    if let standardErrorHandle {
-      drain(standardErrorHandle, sink: standardErrorSink, until: deadline)
-    }
+      let deadline = ContinuousClock.now.advanced(by: timeout)
+      drain(standardOutputHandle, sink: standardOutputSink, until: deadline)
+      if let standardErrorHandle {
+        drain(standardErrorHandle, sink: standardErrorSink, until: deadline)
+      }
+    #endif
   }
 
   public func close() {
-    outputLock.lock()
-    guard !handlesClosed else {
-      outputLock.unlock()
+    guard closeOutputHandles() else {
       closeStdin()
       if isProcessTreeStopped() { ownershipRecord?.remove() }
       return
     }
-    handlesClosed = true
-    standardOutputHandle.readabilityHandler = nil
-    standardErrorHandle?.readabilityHandler = nil
-    standardOutputHandle.closeFile()
-    standardErrorHandle?.closeFile()
-    outputLock.unlock()
     closeStdin()
     #if os(Windows)
       lock.lock()
@@ -513,6 +518,22 @@ public final class ManagedStdioProcess: @unchecked Sendable {
     if isProcessTreeStopped() { ownershipRecord?.remove() }
   }
 
+  private func closeOutputHandles() -> Bool {
+    #if os(Windows)
+      windowsOutput.close()
+    #else
+      outputLock.withLock {
+        guard !handlesClosed else { return false }
+        handlesClosed = true
+        standardOutputHandle.readabilityHandler = nil
+        standardErrorHandle?.readabilityHandler = nil
+        standardOutputHandle.closeFile()
+        standardErrorHandle?.closeFile()
+        return true
+      }
+    #endif
+  }
+
   #if !os(Windows)
     private static func gatedArguments(_ argv: [String]) -> [String] {
       [
@@ -521,33 +542,30 @@ public final class ManagedStdioProcess: @unchecked Sendable {
         "bridge-launch",
       ] + argv
     }
-  #endif
-
-  private func consumeAvailableData(_ handle: FileHandle, sink: OutputHandler) {
-    outputLock.lock()
-    defer { outputLock.unlock() }
-    guard !handlesClosed else { return }
-    let data = handle.availableData
-    if !data.isEmpty { sink(data) }
-  }
-
-  private func drain(
-    _ handle: FileHandle,
-    sink: OutputHandler,
-    until deadline: ContinuousClock.Instant
-  ) {
-    while ContinuousClock.now < deadline {
-      guard let data = readAvailableData(handle, until: deadline) else { return }
-      if data.isEmpty { return }
-      sink(data)
+    private func consumeAvailableData(_ handle: FileHandle, sink: OutputHandler) {
+      outputLock.lock()
+      defer { outputLock.unlock() }
+      guard !handlesClosed else { return }
+      let data = handle.availableData
+      if !data.isEmpty { sink(data) }
     }
-  }
 
-  private func readAvailableData(
-    _ handle: FileHandle,
-    until deadline: ContinuousClock.Instant
-  ) -> Data? {
-    #if canImport(Darwin) || canImport(Glibc)
+    private func drain(
+      _ handle: FileHandle,
+      sink: OutputHandler,
+      until deadline: ContinuousClock.Instant
+    ) {
+      while ContinuousClock.now < deadline {
+        guard let data = readAvailableData(handle, until: deadline) else { return }
+        if data.isEmpty { return }
+        sink(data)
+      }
+    }
+
+    private func readAvailableData(
+      _ handle: FileHandle,
+      until deadline: ContinuousClock.Instant
+    ) -> Data? {
       let descriptor = handle.fileDescriptor
       let previousFlags = fcntl(descriptor, F_GETFL)
       guard previousFlags >= 0, fcntl(descriptor, F_SETFL, previousFlags | O_NONBLOCK) == 0
@@ -565,25 +583,8 @@ public final class ManagedStdioProcess: @unchecked Sendable {
         return Data()
       }
       return nil
-    #else
-      let result = BlockingReadResult()
-      nonisolated(unsafe) let unsafeHandle = handle
-      DispatchQueue.global(qos: .utility).async {
-        result.set(unsafeHandle.availableData)
-      }
-      let remaining = max(1, Self.milliseconds(until: deadline))
-      guard result.wait(milliseconds: remaining) else { return nil }
-      return result.value
-    #endif
-  }
-
-  private static func milliseconds(until deadline: ContinuousClock.Instant) -> Int {
-    let remaining = ContinuousClock.now.duration(to: deadline).components
-    let seconds = max(0, remaining.seconds)
-    let milliseconds = seconds.multipliedReportingOverflow(by: 1_000).partialValue
-    let nanos = max(0, remaining.attoseconds / 1_000_000_000_000_000)
-    return Int(min(Int64.max, milliseconds + nanos))
-  }
+    }
+  #endif
 
   private func reapIfExitedLocked() -> ManagedProcessTermination? {
     if let terminationStorage { return terminationStorage }
@@ -625,29 +626,4 @@ public final class ManagedStdioProcess: @unchecked Sendable {
   private let systemWaitPID = Glibc.waitpid
   private let systemWrite = Glibc.write
   private let systemRead = Glibc.read
-#endif
-
-#if os(Windows)
-  private final class BlockingReadResult: @unchecked Sendable {
-    private let semaphore = DispatchSemaphore(value: 0)
-    private let lock = NSLock()
-    private var storage: Data?
-
-    var value: Data? {
-      lock.lock()
-      defer { lock.unlock() }
-      return storage
-    }
-
-    func set(_ value: Data) {
-      lock.lock()
-      storage = value
-      lock.unlock()
-      semaphore.signal()
-    }
-
-    func wait(milliseconds: Int) -> Bool {
-      semaphore.wait(timeout: .now() + .milliseconds(milliseconds)) == .success
-    }
-  }
 #endif

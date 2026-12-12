@@ -34,7 +34,20 @@
     var saveTasks: [String: Task<Void, Never>] = [:]
     var savingProviderIDs: Set<String> = []
     /// Project context shared with the workbench; model catalogs are scoped to it.
-    var workbenchProjectID: String?
+    var workbenchProjectID: String? {
+      didSet {
+        guard oldValue != workbenchProjectID else { return }
+        for provider in providers
+        where AgentModelCatalogResolver.usesWorkbenchProject(
+          providerID: provider.providerID)
+        {
+          let id = provider.providerID
+          modelRefreshGenerations[id, default: 0] &+= 1
+          refreshingProviderIDs.remove(id)
+        }
+      }
+    }
+    var providerBatchGeneration: UInt64 = 0
     var deepSeekDesktopModelScope: String?
     var deepSeekDesktopConnectionErrorCode: String?
     var nativePermissionPolicy: IPCAgentNativePermissionPolicyResponse?
@@ -85,8 +98,10 @@
       let previousStatus = statusText
       statusText = "正在读取 Agent 目录…"
       publishDisplay()
+      let projects: IPCProjectListResponse
       do {
-        workbenchProjectID = contextProjectID(in: try await client.projectList())
+        projects = try await client.projectList()
+        workbenchProjectID = contextProjectID(in: projects)
         connectionState = .connected
         let catalog = try await client.agentCatalog()
         providers = catalog.providers
@@ -105,7 +120,7 @@
         publishDisplay()
         return
       }
-      await refreshAllProviderModels(forceRefresh: forceModelRefresh)
+      await refreshAllProviderModels(forceRefresh: forceModelRefresh, projects: projects)
       await refreshNativePermissionPolicy()
     }
 

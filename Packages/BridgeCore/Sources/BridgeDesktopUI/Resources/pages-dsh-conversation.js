@@ -67,18 +67,29 @@
     }
   }
 
+  function clearPending(content) {
+    var view = content.__dshConversationSurface;
+    if (!view || !view.pending) return;
+    if (view.pending.__dshHost) global.CodexBridgeDesktopDSHConversationView.dispose(view.pending);
+    view.pending.remove();
+    view.pendingKey = view.pending = null;
+  }
+
   function renderOpening(content, view, page) {
+    var incremental = global.CodexBridgeDesktopWorkbenchConversationIncremental;
+    if (incremental) incremental.dispose(content);
     var C = global.CodexBridgeDesktopWorkbenchConversation;
     var pending = page.pendingSubmission, nodes = [];
     var key = pending && JSON.stringify([page.selectedProjectID, pending.id]);
     if (pending) {
       if (view.pendingKey !== key) {
+        clearPending(content);
         view.pendingKey = key;
         view.pending = C.createMessage(pending);
       } else C.updateMessage(view.pending, pending);
       nodes.push(view.pending);
     } else {
-      view.pendingKey = view.pending = null;
+      clearPending(content);
       if (page.awaitingTaskID) {
         if (!view.opening) view.opening = C.createLoading("正在打开会话…");
         nodes.push(view.opening);
@@ -92,7 +103,6 @@
     nodes.forEach(function (node) {
       if (node.parentNode !== view.conversation) view.conversation.appendChild(node);
     });
-    content.__windowsConversationBlock = null;
     content.__windowsDetailCard = null;
     global.CodexBridgeDesktopWorkbenchActions.reset();
   }
@@ -108,7 +118,7 @@
       renderOpening(content, view, page);
       return;
     }
-    view.pendingKey = view.pending = null;
+    clearPending(content);
     global.CodexBridgeDesktopWorkbenchConversation.render(
       view.conversation, detail.conversation || [], page, emit, { owner: content });
     var block = content.__windowsConversationBlock;
@@ -119,5 +129,5 @@
     }
   }
 
-  global.CodexBridgeDesktopDSHConversation = { render: render };
+  global.CodexBridgeDesktopDSHConversation = { render: render, clearPending: clearPending };
 }(window));

@@ -194,6 +194,8 @@ public struct MCPServiceToolDispatcher: Sendable {
       return try await callDirect(contract.name, arguments: arguments)
     case .nativeSessionDirectory:
       return try await callNativeSessionDirectory(contract.name, arguments: arguments)
+    case .projectPlan:
+      return try await callProjectPlan(contract.name, arguments: arguments)
     }
   }
 }

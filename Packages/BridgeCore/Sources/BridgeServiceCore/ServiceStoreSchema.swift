@@ -27,7 +27,7 @@ private struct LegacyWorkspaceCommand: Codable {
 }
 
 enum ServiceStoreSchema {
-  static let version: Int64 = 29
+  static let version: Int64 = 30
   static let migrationPrefix = "BridgeServiceCore."
   static let migrationV1 = "BridgeServiceCore.v1"
   static let migrationV2 = "BridgeServiceCore.v2"
@@ -66,6 +66,7 @@ enum ServiceStoreSchema {
       try ensureTaskMessageActivityIndex(database)
       try ensureTaskEventRetentionIndex(database)
       try ensureNonterminalTaskIndex(database)
+      try ensureProjectProgressIndexes(database)
       try validate(database)
     } catch let error as ServiceStoreError {
       throw error
@@ -328,6 +329,9 @@ enum ServiceStoreSchema {
     }
     migrator.registerMigration("BridgeServiceCore.v29") { db in
       try createGatewayActivity(in: db)
+    }
+    migrator.registerMigration("BridgeServiceCore.v30") { db in
+      try createVersionThirty(in: db)
     }
     return migrator
   }
@@ -1210,6 +1214,13 @@ enum ServiceStoreSchema {
       let requiredColumns: [String: Set<String>] = [
         "bridge_service_meta": ["singleton", "schema_version"],
         "bridge_service_gateway_activity": ["byte_offset", "recorded_at", "entry"],
+        "bridge_service_project_plans": [
+          "project_id", "goal", "revision", "updated_at", "updated_by",
+        ],
+        "bridge_service_project_plan_items": [
+          "item_id", "project_id", "position", "milestone", "title", "note", "status",
+          "links_json", "created_at", "updated_at", "created_by", "updated_by",
+        ],
         "bridge_service_projects": [
           "project_id", "name", "canonical_path", "root_device", "root_inode", "root_volume_uuid",
           "read_permission", "write_permission", "network_permission", "created_at", "updated_at",

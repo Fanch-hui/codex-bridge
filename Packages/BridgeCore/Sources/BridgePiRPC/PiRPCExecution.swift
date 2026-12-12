@@ -24,6 +24,7 @@ actor PiRPCExecution {
   var pendingInputBytes = 0
   var initialInputSeen = false
   var settledObserved = false
+  var settledAborted = false
   var settlementGeneration: Int64 = 0
   var approvals: [String: PiExtensionApproval] = [:]
   var userInputs: [String: PiExtensionUserInput] = [:]
@@ -100,11 +101,14 @@ actor PiRPCExecution {
     lastActivity = .now
     do {
       switch event.value["type"]?.stringValue {
-      case "agent_start": settledObserved = false
+      case "agent_start":
+        settledObserved = false
+        settledAborted = false
       case "agent_settled":
         guard settlementGeneration < Int64.max else { throw PiRPCError.invalidRecord }
         settlementGeneration += 1
         settledObserved = true
+        settledAborted = event.value["aborted"]?.boolValue == true
         scheduleSettlement()
       case "extension_ui_request":
         try await handleUI(event.value)
@@ -211,6 +215,8 @@ actor PiRPCExecution {
 
   private func settle() async {
     let generation = settlementGeneration
+    // A stats request for the final message may finish while get_state is in flight.
+    let pendingUsage = usageRefresh
     defer {
       settlement = nil
       if settlementGeneration != generation { scheduleSettlement() }
@@ -221,7 +227,11 @@ actor PiRPCExecution {
       guard phase == .active, inFlightInputs == 0, settledObserved,
         generation == settlementGeneration
       else { return }
-      if let usageRefresh { await usageRefresh.value } else { await refreshUsage() }
+      if let refresh = usageRefresh ?? pendingUsage {
+        await refresh.value
+      } else if usageEnabled {
+        await refreshUsage()
+      }
       guard phase == .active, inFlightInputs == 0, settledObserved,
         generation == settlementGeneration
       else { return }
@@ -233,6 +243,10 @@ actor PiRPCExecution {
         pendingInputs.isEmpty
       else {
         throw PiRPCError.invalidArgument("pi_unsettled_resources")
+      }
+      if settledAborted {
+        await finish(.interrupted)
+        return
       }
       guard normalizer.stopReason == "stop", normalizer.failure == nil,
         !normalizer.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

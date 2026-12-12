@@ -4,18 +4,25 @@ import { LauncherDiagnostic } from './launcher-diagnostic.mjs';
 import { isClaudeScript, spawnClaude } from './process.mjs';
 import { HostError, requireValue } from './validation.mjs';
 
-export const sdkVersion = '0.3.317';
+export const sdkVersion = '0.3.341';
 
-export function supportsLiteralPrompts(version) {
+function cliVersionAtLeast(version, minimum) {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u.exec(version);
   if (!match) return false;
   const parts = match.slice(1, 4).map(Number);
   if (!parts.every(Number.isSafeInteger)) return false;
-  const minimum = [2, 1, 248];
   for (let index = 0; index < minimum.length; index++) {
     if (parts[index] !== minimum[index]) return parts[index] > minimum[index];
   }
   return !match[4];
+}
+
+export function supportsLiteralPrompts(version) {
+  return cliVersionAtLeast(version, [2, 1, 248]);
+}
+
+export function supportsMcpServersViaInitialize(version) {
+  return cliVersionAtLeast(version, [2, 1, 326]);
 }
 
 export function authenticationScope(status, directory, authMethod, environment = process.env) {

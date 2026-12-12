@@ -51,14 +51,12 @@ async function loadSessionManager(packageRoot) {
 }
 
 async function list(SessionManager, cwd, sessionDirectory, offset, limit) {
-  const [nativeEntries, bridgeEntries] = await Promise.all([
-    SessionManager.list(cwd), SessionManager.list(cwd, sessionDirectory),
-  ]);
-  requireValue(Array.isArray(nativeEntries) && Array.isArray(bridgeEntries), 'invalid_pi_history_reply');
-  const entries = uniqueSessions(SessionManager, [
-    ...bridgeEntries.map(info => ({ info, sessionDirectory })),
-    ...nativeEntries.map(info => ({ info, sessionDirectory: undefined })),
-  ], cwd);
+  const byID = new Map();
+  for (const item of await sessionItems(SessionManager, cwd, sessionDirectory)) {
+    if (!byID.has(item.info.id)) byID.set(item.info.id, item);
+  }
+  const entries = [...byID.values()].sort((left, right) =>
+    new Date(right.info.modified).getTime() - new Date(left.info.modified).getTime());
   const selected = entries.slice(offset, offset + limit);
   return {
     sessions: selected.map(item => ({ ...summary(item.info), sessionPath: item.path })),
@@ -67,34 +65,34 @@ async function list(SessionManager, cwd, sessionDirectory, offset, limit) {
 }
 
 async function exactSession(SessionManager, cwd, sessionDirectory, sessionID) {
-  const [nativeEntries, bridgeEntries] = await Promise.all([
-    SessionManager.list(cwd), SessionManager.list(cwd, sessionDirectory),
-  ]);
-  const matches = uniqueSessions(SessionManager, [
-    ...bridgeEntries.map(info => ({ info, sessionDirectory })),
-    ...nativeEntries.map(info => ({ info, sessionDirectory: undefined })),
-  ], cwd)
-    .filter(item => item.info.id === sessionID);
-  requireValue(matches.length === 1, matches.length ? 'ambiguous_native_session' : 'native_session_not_found');
-  return matches[0];
+  const matches = await sessionItems(SessionManager, cwd, sessionDirectory, sessionID);
+  const first = matches[0];
+  requireValue(first, 'native_session_not_found');
+  requireValue(matches.every(item => samePath(item.path, first.path)), 'ambiguous_native_session');
+  return first;
 }
 
-function uniqueSessions(SessionManager, entries, cwd) {
-  const byID = new Map();
-  for (const source of entries) {
-    const info = source.info;
-    if (!info || typeof info.path !== 'string' || !samePath(info.cwd, cwd)) continue;
-    const item = { info, path: absolute(info.path), sessionDirectory: source.sessionDirectory, SessionManager, cwd };
-    if (path.extname(item.path).toLowerCase() !== '.jsonl') continue;
-    if (!byID.has(info.id)) byID.set(info.id, item);
+async function sessionItems(SessionManager, cwd, sessionDirectory, sessionID) {
+  const directories = [sessionDirectory, undefined];
+  const lists = await Promise.all(directories.map(directory => SessionManager.list(cwd, directory)));
+  const items = [];
+  for (const [index, entries] of lists.entries()) {
+    requireValue(Array.isArray(entries), 'invalid_pi_history_reply');
+    for (const info of entries) {
+      if (!info || (sessionID !== undefined && info.id !== sessionID)
+        || typeof info.path !== 'string' || !samePath(info.cwd, cwd)) continue;
+      const file = absolute(info.path);
+      if (path.extname(file).toLowerCase() !== '.jsonl') continue;
+      items.push({ info, path: file, sessionDirectory: directories[index], SessionManager, cwd });
+    }
   }
-  return [...byID.values()].sort((left, right) =>
-    new Date(right.info.modified).getTime() - new Date(left.info.modified).getTime());
+  return items;
 }
 
 async function read(item, sessionID, offset, limit) {
   const manager = item.SessionManager.open(item.path, item.sessionDirectory, item.cwd);
-  const entries = manager.getBranch().filter(entry => entry.type === 'message');
+  const entries = manager.getBranch().filter(entry =>
+    entry.type === 'message' && entry.message?.role !== 'system');
   const messages = entries.slice(offset, offset + limit).map((entry, index) => ({
     messageID: boundedText(entry.id || `${offset + index}`, 256),
     role: boundedText(entry.message?.role || 'unknown', 64),

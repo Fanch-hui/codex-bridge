@@ -23,6 +23,17 @@ struct StrictToolArguments {
     self.values = values
   }
 
+  func contains(_ key: String) -> Bool { values[key] != nil }
+
+  func raw(_ key: String) -> Value? { values[key] }
+
+  /// Narrows the accepted keys after a discriminator such as `op` has been read.
+  func allowOnly(_ keys: Set<String>) throws {
+    guard Set(values.keys).isSubset(of: keys) else {
+      throw MCPError.invalidParams("Unknown tool argument.")
+    }
+  }
+
   func requiredIdentifier(_ key: String, maximumUTF8Bytes: Int) throws -> String {
     guard case .string(let value)? = values[key] else {
       throw MCPError.invalidParams("Argument '\(key)' must be a string.")

@@ -57,12 +57,17 @@ extension ServiceAgentSetupInstaller {
     }
     if !specifications.isEmpty {
       let npm = try npmEntry(near: node)
+      var environment = installEnvironment(in: directory, node: node)
+      if providerID == .qoder {
+        // Bridge uses CLI process transport and installs the CLI package separately.
+        environment["QODER_SKIP_DOWNLOAD"] = "1"
+      }
       _ = try await io.run(
         [
           node, npm, "install", "--prefix", directory.path, "--no-audit", "--no-fund",
           "--engine-strict", "--registry", "https://registry.npmjs.org",
         ] + specifications,
-        cwd: directory, environment: installEnvironment(in: directory, node: node))
+        cwd: directory, environment: environment)
       try verifyPackageLock(directory, expected: versions, integrities: integrities)
     }
     guard let cli = packages.first else {

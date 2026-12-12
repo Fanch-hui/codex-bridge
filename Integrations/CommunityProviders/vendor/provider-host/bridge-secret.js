@@ -11,7 +11,7 @@ export function createCredentialBridge(send) {
     const id = `bridge-secret-${++nextID}`
     return new Promise((resolve, reject) => {
       pending.set(id, { resolve, reject })
-      Promise.resolve(send({ id, method: "bridge/secret", params: { operation, ...params } }))
+      Promise.resolve().then(() => send({ id, method: "bridge/secret", params: { operation, ...params } }))
         .then((error) => { if (error && pending.delete(id)) reject(error) }, (error) => {
           if (pending.delete(id)) reject(error)
         })
